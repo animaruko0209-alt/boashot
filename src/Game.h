@@ -10,13 +10,12 @@
 namespace boa {
 
 // 座標と半径はピクセル、時間とクールタイムは秒で扱う。
-constexpr float Width = 1280, Height = 720, Top = 110, Bottom = 652;
+constexpr int Width = 720, Height = 960, Top = 120, Bottom = 850;
 constexpr float Pi = 3.14159265f;
 
 constexpr float AbsorbDuration = 2.4f, CooldownRatio = .9f;
 // チャージ・グレネード・バリアの消費量
 constexpr float MinCharge = 8.f, GrenadeCost = 50.f, BarrierRate = 14.f;
-constexpr float NormalShotInterval = .28f, NormalShotDamage = 4.f;
 constexpr float ExplosionRadius = 110.f, ExplosionDuration = .42f;
 constexpr float ParadeCost = 20.f, ParadeDuration = 6.f, TerrainRadius = 94.f;
 constexpr int MaxLevel = 10;
@@ -33,7 +32,7 @@ inline float length(Vec v) { return std::sqrt(v.x * v.x + v.y * v.y); }
 
 inline Vec unit(Vec v) {
     float d = length(v);
-    return d > .001f ? v * (1 / d) : Vec{-1, 0};
+    return d > .001f ? v * (1 / d) : Vec{0, 1};
 }
 
 inline float clamp(float v, float a, float b) { return std::max(a, std::min(v, b)); }
@@ -58,8 +57,7 @@ Action cycleAction(Action selected, int steps);
 
 enum class ShotKind {
     Charge,
-    Grenade,
-    Normal
+    Grenade
 };
 
 enum class EnemyKind {
@@ -87,10 +85,9 @@ struct Input {
     Vec move;
     std::optional<Action> selection;
 
-    // キーを押したフレームと離したフレームだけ、それぞれのフラグを立てる。
+    // 入力を押したフレームと離したフレームだけ、それぞれのフラグを立てる。
     bool absorbPress = false, absorbRelease = false;
     bool actionPress = false, actionRelease = false, skillPress = false;
-    bool normalShotHeld = false;
 };
 
 struct Bullet {
@@ -114,10 +111,13 @@ struct Enemy {
     int id = 0;
     EnemyKind kind = EnemyKind::Scout;
     Vec p;
-    float hp = 20, maxHp = 20, age = 0, nextShot = 1.25f, anchorY = 0;
+    float hp = 20, maxHp = 20, age = 0, nextShot = 1.25f, anchorX = 0;
     bool alive = true;
 
     bool absorbingShots() const;
+    bool bossResting() const { return std::fmod(age, 7.5f) > 4.6f; }
+    bool targetBehind(Vec target) const { return target.y < p.y; }
+    Vec rearMuzzle() const { return p + Vec{0, -32}; }
 };
 
 struct Wreck {
@@ -149,7 +149,7 @@ public:
     Action selected = Action::Charge;
 
     // 自機の状態と、戦闘・被弾・ステージクリアの経過時間。
-    Vec player{170, 380};
+    Vec player{Width / 2, Bottom - 50};
     float hp = 100, energy = 35, charge = 0, clock = 0, invulnerable = 0;
     float shake = 0, flash = 0, clearDelay = -1;
 
@@ -193,7 +193,6 @@ public:
 private:
     uint32_t randomState = 0xB0A501u;
     float nextHazard = 0;
-    float normalShotCooldown = 0;
 
     float random();
     void cancelCharge();
@@ -207,7 +206,6 @@ private:
     void removeExpiredObjects();
 
     void controls(const Input& input);
-    void launchNormalShot();
     void launchCharge();
     void launchGrenade();
     void updateBullets(float dt);

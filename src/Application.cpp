@@ -12,7 +12,7 @@ int Application::run(const char* commandLine) {
     const bool smoke = args.find("--smoke") != std::string::npos;
 
     ChangeWindowMode(TRUE);
-    SetGraphMode(1280, 720, 32);
+    SetGraphMode(Width, Height, 32);
 #ifdef _DEBUG
     // DxLib は同じウィンドウ名の二重起動を防ぐため、Debug 版には専用の名前を付ける。
     SetMainWindowText(L"ボアショット / BOASHOT [Debug]");
@@ -133,10 +133,6 @@ bool Application::pressed(int key) const {
     return keys[key] && !previousKeys[key];
 }
 
-bool Application::released(int key) const {
-    return !keys[key] && previousKeys[key];
-}
-
 Input Application::readCombatInput(int mouseButtons, int wheelSteps) const {
     Input input;
     // 移動は押している間、アクションは押した瞬間と離した瞬間を Game に渡す。
@@ -156,9 +152,10 @@ Input Application::readCombatInput(int mouseButtons, int wheelSteps) const {
     const bool rightWasHeld = (previousMouseButtons & MOUSE_INPUT_RIGHT) != 0;
     input.absorbPress = rightHeld && !rightWasHeld;
     input.absorbRelease = !rightHeld && rightWasHeld;
-    input.normalShotHeld = (mouseButtons & MOUSE_INPUT_LEFT) != 0;
-    input.actionPress = pressed(KEY_INPUT_SPACE);
-    input.actionRelease = released(KEY_INPUT_SPACE);
+    const bool leftHeld = (mouseButtons & MOUSE_INPUT_LEFT) != 0;
+    const bool leftWasHeld = (previousMouseButtons & MOUSE_INPUT_LEFT) != 0;
+    input.actionPress = leftHeld && !leftWasHeld;
+    input.actionRelease = !leftHeld && leftWasHeld;
     input.skillPress = pressed(KEY_INPUT_I);
     return input;
 }

@@ -76,7 +76,7 @@ Bullet bullet(Vec position, float energy = 6, bool rock = false) {
 Shot incomingShot(Vec target, float damage) {
     // 初期位置を標的の手前に置き、次のフレームで衝突させる。
     Shot s;
-    s.p = s.previous = target - Vec{15, 0};
+    s.p = s.previous = target + Vec{0, 15};
     s.kind = ShotKind::Charge;
     s.speed = 1000;
     s.damage = damage;
@@ -97,35 +97,35 @@ void absorptionTests() {
     game.start();
     game.energy = 0;
 
-    check(game.inCone(game.player + Vec{200, 0}), "front inside absorption cone");
-    check(!game.inCone(game.player + Vec{-1, 0}), "rear excluded from absorption cone");
-    check(!game.inCone(game.player + Vec{50, 200}), "side excluded from absorption cone");
-    check(!game.inCone(game.player + Vec{game.range() + 1, 0}), "far bullet excluded");
+    check(game.inCone(game.player + Vec{0, -200}), "front inside absorption cone");
+    check(!game.inCone(game.player + Vec{0, 1}), "rear excluded from absorption cone");
+    check(!game.inCone(game.player + Vec{200, -50}), "side excluded from absorption cone");
+    check(!game.inCone(game.player + Vec{0, -game.range() - 1}), "far bullet excluded");
 
     // 前方の通常弾２発と岩、扇形の外にある通常弾２発を同時に置く。
-    game.bullets.push_back(bullet(game.player + Vec{200, 0}, 6));
-    game.bullets.push_back(bullet(game.player + Vec{230, 20}, 4));
-    game.bullets.push_back(bullet(game.player + Vec{50, 200}, 6));
-    game.bullets.push_back(bullet(game.player + Vec{-65, 0}, 6));
-    game.bullets.push_back(bullet(game.player + Vec{170, 0}, 6, true));
+    game.bullets.push_back(bullet(game.player + Vec{0, -200}, 6));
+    game.bullets.push_back(bullet(game.player + Vec{20, -230}, 4));
+    game.bullets.push_back(bullet(game.player + Vec{200, -50}, 6));
+    game.bullets.push_back(bullet(game.player + Vec{0, 35}, 6));
+    game.bullets.push_back(bullet(game.player + Vec{0, -170}, 6, true));
 
     pressAbsorb(game);
 
-    check(game.absorbing, "Space starts absorption");
+    check(game.absorbing, "right mouse press starts absorption");
     check(game.bullets.size() == 3 && game.stats.absorbed == 2,
           "one update absorbs all in-range ordinary bullets");
     check(near(game.energy, 10) && near(game.stats.energyGained, 10),
           "full bullet energy available immediately");
     check(game.bullets.back().rock, "rocks remain even inside the active cone");
 
-    game.bullets.push_back(bullet(game.player + Vec{0, 13}));
+    game.bullets.push_back(bullet(game.player + Vec{13, 0}));
     advance(game, Frame);
     check(game.hp < game.maxHp(), "side bullet still hits while absorbing");
 
     // 空き容量が１なら、通常弾は消えるが記録される獲得量と経験値は１になる。
     game.start();
     game.energy = game.capacity() - 1;
-    game.bullets.push_back(bullet(game.player + Vec{160, 0}, 6));
+    game.bullets.push_back(bullet(game.player + Vec{0, -160}, 6));
     pressAbsorb(game);
     check(game.bullets.empty(), "ordinary bullet is still removed when storage fills");
     check(near(game.energy, game.capacity()), "absorption clamps energy to cap");
@@ -134,7 +134,7 @@ void absorptionTests() {
 
     game.start();
     game.energy = game.capacity();
-    game.bullets.push_back(bullet(game.player + Vec{160, 0}));
+    game.bullets.push_back(bullet(game.player + Vec{0, -160}));
     pressAbsorb(game);
     check(game.bullets.empty() && near(game.levelXp, 0),
           "absorbing at full capacity is safe but does not yield XP");
@@ -149,7 +149,7 @@ void cooldownTests() {
     advance(shortUse, .2f);
     float shortDuration = shortUse.absorbTime;
     releaseAbsorb(shortUse);
-    check(!shortUse.absorbing && shortUse.absorbCooldown > 0, "Space release starts cooldown");
+    check(!shortUse.absorbing && shortUse.absorbCooldown > 0, "right mouse release starts cooldown");
     check(near(shortUse.absorbCooldownTotal, shortDuration * CooldownRatio),
           "cooldown scales with use time");
 
@@ -160,9 +160,9 @@ void cooldownTests() {
           "longer absorption produces longer cooldown");
 
     // クールタイム中に押した入力は破棄され、終了後に押し直すと吸収できる。
-    longUse.bullets.push_back(bullet(longUse.player + Vec{200, 0}));
+    longUse.bullets.push_back(bullet(longUse.player + Vec{0, -200}));
     pressAbsorb(longUse);
-    check(!longUse.absorbing && longUse.bullets.size() == 1, "Space cannot absorb during cooldown");
+    check(!longUse.absorbing && longUse.bullets.size() == 1, "right mouse press cannot absorb during cooldown");
 
     advance(longUse, longUse.absorbCooldown + .05f);
     check(!longUse.absorbing && near(longUse.absorbCooldown, 0),
@@ -170,7 +170,7 @@ void cooldownTests() {
 
     releaseAbsorb(longUse);
     pressAbsorb(longUse);
-    check(longUse.absorbing && longUse.bullets.empty(), "fresh Space press works after cooldown");
+    check(longUse.absorbing && longUse.bullets.empty(), "fresh right mouse press works after cooldown");
 
     Game limit;
     limit.start();
@@ -182,7 +182,7 @@ void cooldownTests() {
           "timed expiry uses maximum duration for cooldown");
 
     advance(limit, limit.absorbCooldown + .03f);
-    check(!limit.absorbing, "holding Space through expiry does not start another absorption");
+    check(!limit.absorbing, "holding the right mouse button through expiry does not start another absorption");
 }
 
 void chargeTests() {
@@ -194,7 +194,7 @@ void chargeTests() {
     pressAction(game, Action::Charge);
     advance(game, .05f);
     check(game.charging && game.charge > 0 && game.shots.empty(),
-          "Enter press reserves charge without firing");
+          "left mouse press reserves charge without firing");
     check(near(game.energy + game.charge, energy) && near(game.levelXp, 0),
           "reservation conserves energy and grants no XP");
 
@@ -206,11 +206,11 @@ void chargeTests() {
 
     // 短いチャージの弾を基準に、ためた量による威力と速度の変化を比べる。
     pressAction(game, Action::Charge);
-    advance(game, .4f);
+    advance(game, .65f);
     float smallCharge = game.charge;
     releaseAction(game);
     check(game.shots.size() == 1 && game.shots.front().kind == ShotKind::Charge,
-          "sufficient charge launches on Enter release");
+          "sufficient charge launches on left mouse release");
     check(near(game.energy, energy - smallCharge) && near(game.levelXp, smallCharge),
           "released charge counts as actual energy spent");
 
@@ -251,9 +251,9 @@ void chargeTests() {
     // 同じ射線上の２体を貫通させ、弾を止めて２体目へのダメージが１回に限られることを確かめる。
     Game pierce;
     pierce.start();
-    pierce.spawnEnemy(EnemyKind::Scout, {500, 350});
-    pierce.spawnEnemy(EnemyKind::Scout, {520, 350});
-    Shot shot = incomingShot({470, 350}, 10);
+    pierce.spawnEnemy(EnemyKind::Scout, {Width / 2, 350});
+    pierce.spawnEnemy(EnemyKind::Scout, {Width / 2, 330});
+    Shot shot = incomingShot({Width / 2, 380}, 10);
     shot.speed = 1500;
     pierce.shots.push_back(shot);
     advance(pierce, .05f);
@@ -270,22 +270,23 @@ void chargeTests() {
 void grenadeTests() {
     Game game;
     game.start();
-    float energy = game.energy;
+    game.energy = GrenadeCost;
+    const float energy = game.energy;
 
     select(game, Action::Grenade);
     check(game.shots.empty() && near(game.energy, energy), "selecting grenade does not execute it");
 
     // 直撃、射線から外れた爆風圏内、爆風圏外の３体でダメージの範囲を確認する。
-    game.spawnEnemy(EnemyKind::Scout, game.player + Vec{143, 0});
-    game.spawnEnemy(EnemyKind::Heavy, game.player + Vec{155, 60});
-    game.spawnEnemy(EnemyKind::Heavy, game.player + Vec{155, ExplosionRadius + 80});
+    game.spawnEnemy(EnemyKind::Scout, game.player + Vec{0, -143});
+    game.spawnEnemy(EnemyKind::Heavy, game.player + Vec{60, -155});
+    game.spawnEnemy(EnemyKind::Heavy, game.player + Vec{ExplosionRadius + 80, -155});
     int directId = game.enemies[0].id;
     int nearbyId = game.enemies[1].id;
     int distantId = game.enemies[2].id;
 
     pressAction(game, Action::Grenade);
     check(game.shots.size() == 1 && game.shots.front().kind == ShotKind::Grenade,
-          "Enter press fires a grenade");
+          "left mouse press fires a grenade");
     check(near(game.energy, energy - GrenadeCost), "grenade consumes its cost once at launch");
 
     advance(game, .2f);
@@ -317,7 +318,7 @@ void barrierTests() {
 
     pressAbsorb(game);
     advance(game, .15f);
-    game.bullets.push_back(bullet(game.player + Vec{40, 0}, 6, true));
+    game.bullets.push_back(bullet(game.player + Vec{0, -40}, 6, true));
 
     pressAction(game, Action::Barrier);
     check(game.barrierActive && !game.absorbing && game.absorbCooldownTotal > 0,
@@ -352,7 +353,7 @@ void skillTests() {
           "skill is unavailable before wreck recovery");
 
     // ガブの吸収中に当てた弾は消え、吸収が終わってからの弾で撃破できる。
-    game.spawnEnemy(EnemyKind::Gabu, game.player + Vec{155, 0});
+    game.spawnEnemy(EnemyKind::Gabu, game.player + Vec{0, -155});
     game.enemies.front().age = 2.f;
     check(game.enemies.front().absorbingShots(), "Gabu has an active absorption window");
     game.shots.push_back(incomingShot(game.enemies.front().p, 400));
@@ -370,7 +371,7 @@ void skillTests() {
           "Gabu defeat leaves an uncollected skill wreck");
 
     pressAbsorb(game);
-    check(game.wrecks.empty() && game.skillUnlocked, "Space recovers wreck and unlocks the skill");
+    check(game.wrecks.empty() && game.skillUnlocked, "absorption recovers wreck and unlocks the skill");
 
     // 先に通常のクールタイムを発生させて、発動が残り時間にも効くことを確かめる。
     advance(game, .4f);
@@ -410,12 +411,13 @@ void progressionTests() {
 
     // 経験値をしきい値の直前に置き、獲得と消費のそれぞれでレベルを上げる。
     game.levelXp = game.xpToNextLevel() - 1;
-    game.bullets.push_back(bullet(game.player + Vec{160, 0}));
+    game.bullets.push_back(bullet(game.player + Vec{0, -160}));
     pressAbsorb(game);
     check(game.level == 2 && near(game.levelXp, 5), "earned energy can level up with leftover XP");
     check(game.capacity() > startingCap && game.maxHp() > startingHp,
           "level-up increases capacity and life");
 
+    game.energy = GrenadeCost;
     game.levelXp = game.xpToNextLevel() - 1;
     pressAction(game, Action::Grenade);
     check(game.level == 3 && near(game.levelXp, GrenadeCost - 1),
@@ -438,14 +440,14 @@ void stageTests() {
     game.start();
 
     // モブの弾数と弾の大きさを控え、ほかの敵の攻撃と比較する。
-    game.spawnEnemy(EnemyKind::Scout, {850, 300});
+    game.spawnEnemy(EnemyKind::Scout, {Width / 2 + 120, 300});
     game.enemyFire(game.enemies.front());
     const auto scoutAmount = game.bullets.size();
     check(scoutAmount > 0, "scout supplies absorbable bullets");
     const float scoutRadius = game.bullets.front().radius;
 
     game.bullets.clear();
-    game.spawnEnemy(EnemyKind::Heavy, {850, 300});
+    game.spawnEnemy(EnemyKind::Heavy, {Width / 2 + 120, 300});
     game.enemyFire(game.enemies.back());
     check(game.bullets.size() == scoutAmount * 3,
           "Martinez fires three times as many bullets as scout");
@@ -453,19 +455,19 @@ void stageTests() {
           "Martinez bullets are smaller than scout bullets");
 
     game.bullets.clear();
-    game.spawnEnemy(EnemyKind::Gabu, {850, 300});
+    game.spawnEnemy(EnemyKind::Gabu, {Width / 2 + 120, 300});
     game.enemyFire(game.enemies.back());
     check(game.bullets.size() == scoutAmount && near(game.bullets.front().radius, scoutRadius),
           "Gabu fires ordinary scout bullets");
 
     game.bullets.clear();
-    game.spawnEnemy(EnemyKind::Rock, {850, 300});
+    game.spawnEnemy(EnemyKind::Rock, {Width / 2 + 120, 300});
     game.enemyFire(game.enemies.back());
     check(game.bullets.size() == 1 && game.bullets.front().rock,
           "rock enemy fires a non-absorbable projectile");
 
     game.start();
-    game.spawnEnemy(EnemyKind::Boss, {1080, 380});
+    game.spawnEnemy(EnemyKind::Boss, {Width / 2, 245});
     game.enemies[0].age = 2;
     game.enemyFire(game.enemies[0]);
     check(!game.bullets.empty(), "boss attack phase supplies bullets");
@@ -473,7 +475,20 @@ void stageTests() {
     game.bullets.clear();
     game.enemies[0].age = 6;
     game.enemyFire(game.enemies[0]);
-    check(game.bullets.empty(), "boss counterattack window stops firing");
+    check(game.bullets.empty(), "boss pauses fire while the player is in front");
+
+    game.start();
+    game.clock = game.bossAt() + 5.f;
+    game.bossSpawned = true;
+    game.player = {Width - 85, Top + 45};
+    game.spawnEnemy(EnemyKind::Boss, {Width / 2, Top + 135});
+    game.enemies.front().age = 5.f;
+    game.enemies.front().nextShot = 5.f;
+    pressAction(game, Action::Charge);
+    check(!game.bullets.empty(), "boss fires at its rear even during the front-side pause");
+    advance(game, 1.6f);
+    check(game.charging && game.charge >= MinCharge && game.hp < game.maxHp(),
+          "charging in place behind the boss exposes the player to aimed fire");
 
     game.start();
     bool sawBoss = false;
@@ -538,38 +553,6 @@ void wheelSelectionTests() {
           "multi-step wheel movement preserves direction and detent count");
 }
 
-void normalShotTests() {
-    Game game;
-    game.start();
-    game.energy = 0;
-    Input fire;
-    fire.normalShotHeld = true;
-
-    game.update(Frame, fire);
-    check(game.shots.size() == 1 && game.shots.front().kind == ShotKind::Normal &&
-          near(game.energy, 0) && near(game.levelXp, 0),
-          "normal shot can fire immediately without energy or spending XP");
-    for (int i = 0; i < 6; ++i)
-        game.update(Frame, fire);
-    check(game.shots.size() == 1, "holding fire respects the normal shot cooldown");
-    for (int i = 0; i < 17; ++i)
-        game.update(Frame, fire);
-    check(game.shots.size() == 2, "normal shot repeats while the button is held");
-    advance(game, .35f);
-    check(game.shots.size() == 2, "releasing the button stops normal autofire");
-
-    game.start();
-    // 遠い敵を先に登録し、弾が登録順ではなく手前の敵で止まるかを確認する。
-    game.spawnEnemy(EnemyKind::Scout, {250, 380});
-    game.spawnEnemy(EnemyKind::Scout, {232, 380});
-    game.update(.05f, fire);
-    const auto& far = game.enemies.front();
-    const auto& nearEnemy = game.enemies.back();
-    check(near(far.hp, far.maxHp) && near(nearEnemy.hp, nearEnemy.maxHp - NormalShotDamage) &&
-          game.shots.empty() && game.explosions.empty(),
-          "normal shot damages only the first enemy and does not explode");
-}
-
 void gimmickTests() {
     Game game;
 
@@ -577,13 +560,14 @@ void gimmickTests() {
     game.profile.stage = 2;
     game.start();
     game.clock = 12;
-    game.spawnEnemy(EnemyKind::Scout, {980, 520});
+    game.spawnEnemy(EnemyKind::Scout, {Width / 2 + 180, 520});
     game.enemies.front().age = 3;
-    float enemyX = game.enemies.front().p.x;
-    float playerX = game.player.x;
+    const float enemyDistance = length(game.enemies.front().p - game.hazardPosition());
+    const float playerDistance = length(game.player - game.hazardPosition());
 
     advance(game, Frame);
-    check(game.player.x > playerX && game.enemies.front().p.x < enemyX,
+    check(length(game.player - game.hazardPosition()) < playerDistance &&
+          length(game.enemies.front().p - game.hazardPosition()) < enemyDistance,
           "gravity moves both player and enemies toward the black hole");
 
     // 岩の内側から開始し、衝突処理で自機が外側へ押し出されるかを見る。
@@ -609,7 +593,7 @@ void gimmickTests() {
     game.profile.stage = 5;
     game.start();
     game.clock = 12;
-    game.spawnEnemy(EnemyKind::Scout, game.hazardPosition() + Vec{75, 0});
+    game.spawnEnemy(EnemyKind::Scout, game.hazardPosition() + Vec{0, -100});
     int id = game.enemies.front().id;
 
     advance(game, Frame);
@@ -633,7 +617,6 @@ int main() {
         progressionTests();
         stageTests();
         wheelSelectionTests();
-        normalShotTests();
         gimmickTests();
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';

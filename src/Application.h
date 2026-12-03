@@ -25,7 +25,6 @@ private:
     void play();
     bool updateFrame(float dt, int mouseButtons, int wheelSteps);
     bool pressed(int key) const;
-    bool released(int key) const;
     Input readCombatInput(int mouseButtons, int wheelSteps) const;
 
     // 固定入力で各場面を描く。通常プレイ用のセーブは読み書きしない。

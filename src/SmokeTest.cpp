@@ -10,7 +10,7 @@ bool smokeCapture(const Renderer& renderer, const Game& g, const wchar_t* file) 
         return false;
 
     renderer.drawScene(g, 0.f, false);
-    const bool saved = SaveDrawScreenToPNG(0, 0, 1280, 720, file) >= 0;
+    const bool saved = SaveDrawScreenToPNG(0, 0, Width, Height, file) >= 0;
     ScreenFlip();
     return saved;
 }
@@ -19,105 +19,118 @@ bool smokeCapture(const Renderer& renderer, const Game& g, const wchar_t* file) 
 
 // 各場面の開始状態を固定し、1/60秒刻みで入力を再現して画面を保存する。
 bool Application::runSmoke() {
+    auto step = [this](int mouseButtons = 0, int wheelSteps = 0) {
+        game.update(1.f / 60.f, readCombatInput(mouseButtons, wheelSteps));
+        previousMouseButtons = mouseButtons;
+        previousKeys = keys;
+    };
+
     if (!smokeCapture(renderer, game, L"smoke-title.png"))
         return false;
 
     game.start();
     game.clock = 10.f;
-    game.spawnEnemy(EnemyKind::Gabu, {660, 400});
-    game.wrecks.push_back({game.player + Vec{90, 0}});
+    game.spawnEnemy(EnemyKind::Gabu, {Width / 2 + 20, Bottom - 340});
+    game.wrecks.push_back({game.player + Vec{0, -90}});
     for (int i = 0; i < 12; ++i) {
         Bullet bullet;
-        bullet.p = game.player + Vec{120.f + 30.f * i, (i % 3 - 1) * 35.f};
-        bullet.velocity = {-130, 0};
+        bullet.p = game.player + Vec{(i % 3 - 1) * 35.f, -120.f - 30.f * i};
+        bullet.velocity = {0, 130};
         game.bullets.push_back(bullet);
     }
 
     // DxLibのボタン状態を模擬し、通常プレイと同じ入力変換を通す。
-    game.update(1.f / 60.f, readCombatInput(MOUSE_INPUT_RIGHT | MOUSE_INPUT_LEFT, 0));
+    step(MOUSE_INPUT_RIGHT);
     if (!game.absorbing || game.stats.absorbed == 0 ||
-        game.shots.empty() || game.shots.front().kind != ShotKind::Normal ||
         !smokeCapture(renderer, game, L"smoke-absorb.png"))
         return false;
 
     // 吸収開始の画面に続けて、残り半分と終了直前の色を記録する。
     for (int i = 0; i < 71; ++i)
-        game.update(1.f / 60.f, {});
+        step(MOUSE_INPUT_RIGHT);
     if (!game.absorbing || !smokeCapture(renderer, game, L"smoke-absorb-mid.png"))
         return false;
     for (int i = 0; i < 60; ++i)
-        game.update(1.f / 60.f, {});
+        step(MOUSE_INPUT_RIGHT);
     if (!game.absorbing || !smokeCapture(renderer, game, L"smoke-absorb-low.png"))
         return false;
 
-    previousMouseButtons = MOUSE_INPUT_RIGHT;
-    game.update(1.f / 60.f, readCombatInput(0, 0));
-    previousMouseButtons = 0;
+    step();
     if (game.absorbCooldown <= 0 || !smokeCapture(renderer, game, L"smoke-cooldown.png"))
         return false;
 
-    keys[KEY_INPUT_SPACE] = 1;
-    game.update(1.f / 60.f, readCombatInput(0, 0));
-    for (int i = 0; i < 47; ++i)
-        game.update(1.f / 60.f, {});
-    if (game.charge < MinCharge || !smokeCapture(renderer, game, L"smoke-charge.png"))
+    for (int i = 0; i < 48; ++i)
+        step(MOUSE_INPUT_LEFT);
+    if (game.charge < MinCharge || !game.shots.empty() ||
+        !smokeCapture(renderer, game, L"smoke-charge.png"))
         return false;
 
-    previousKeys[KEY_INPUT_SPACE] = 1;
-    keys[KEY_INPUT_SPACE] = 0;
-    game.update(1.f / 60.f, readCombatInput(0, 0));
-    previousKeys[KEY_INPUT_SPACE] = 0;
-    if (std::none_of(game.shots.begin(), game.shots.end(),
-            [](const Shot& shot) { return shot.kind == ShotKind::Charge; }))
+    step();
+    if (game.shots.size() != 1 || game.shots.front().kind != ShotKind::Charge)
         return false;
 
     game.profile.stage = 2;
     game.start();
     game.clock = 15.f;
-    game.wrecks.push_back({game.player + Vec{100, 0}});
-    game.update(1.f / 60.f, readCombatInput(MOUSE_INPUT_RIGHT, 0));
-    previousMouseButtons = MOUSE_INPUT_RIGHT;
+    game.wrecks.push_back({game.player + Vec{0, -100}});
+    step(MOUSE_INPUT_RIGHT);
     keys[KEY_INPUT_I] = 1;
-    game.update(1.f / 60.f, readCombatInput(MOUSE_INPUT_RIGHT, 0));
+    step(MOUSE_INPUT_RIGHT);
     keys[KEY_INPUT_I] = 0;
-    previousMouseButtons = 0;
     if (game.onParadeTime <= 0 || !smokeCapture(renderer, game, L"smoke-parade.png"))
         return false;
+    step();
 
     game.profile.stage = 1;
     game.start();
     game.clock = 20.f;
-    game.spawnEnemy(EnemyKind::Scout, game.player + Vec{175, 0});
-    keys[KEY_INPUT_SPACE] = 1;
-    game.update(1.f / 60.f, readCombatInput(0, 1));
-    keys[KEY_INPUT_SPACE] = 0;
+    game.energy = GrenadeCost * 2;
+    game.spawnEnemy(EnemyKind::Scout, game.player + Vec{0, -175});
+    step(MOUSE_INPUT_LEFT, 1);
     for (int frame = 0; frame < 60 && game.explosions.empty(); ++frame)
-        game.update(1.f / 60.f, {});
-    if (game.explosions.empty() || !smokeCapture(renderer, game, L"smoke-grenade.png"))
+        step(MOUSE_INPUT_LEFT);
+    if (game.explosions.empty() || game.energy != GrenadeCost ||
+        !smokeCapture(renderer, game, L"smoke-grenade.png"))
         return false;
+    step();
 
     game.start();
     game.clock = game.bossAt() + 1.f;
     game.bossSpawned = true;
-    game.spawnEnemy(EnemyKind::Boss, {1080, 380});
+    game.spawnEnemy(EnemyKind::Boss, {Width / 2, Top + 135});
     for (int i = 0; i < 4; ++i) {
         game.enemies.front().age = i * .65f;
         game.enemyFire(game.enemies.front());
     }
-    keys[KEY_INPUT_SPACE] = 1;
-    game.update(1.f / 60.f, readCombatInput(0, -1));
+    step(MOUSE_INPUT_LEFT, -1);
+    step(MOUSE_INPUT_LEFT);
     if (!game.barrierActive || !smokeCapture(renderer, game, L"smoke-boss.png"))
+        return false;
+    step();
+    if (game.barrierActive)
+        return false;
+
+    game.bullets.clear();
+    game.player = {Width - 85, Top + 45};
+    auto& boss = game.enemies.front();
+    boss.age = 5.f;
+    boss.nextShot = 5.f;
+    step(MOUSE_INPUT_LEFT, 1);
+    for (int i = 0; i < 12; ++i)
+        step(MOUSE_INPUT_LEFT);
+    if (!game.charging || game.bullets.empty() ||
+        !smokeCapture(renderer, game, L"smoke-boss-rear.png"))
         return false;
 
     // とどめの弾を置き、通常の撃破処理を経てクリア画面へ遷移させる。
-    const auto& boss = game.enemies.front();
+    game.player = {Width / 2, Bottom - 50};
     Shot finalShot;
-    finalShot.p = boss.p + Vec{-64, 0};
+    finalShot.p = boss.p + Vec{0, 64};
     finalShot.previous = finalShot.p;
     finalShot.damage = boss.hp;
     game.shots.push_back(finalShot);
     for (int i = 0; i < 120 && game.phase == Phase::Playing; ++i)
-        game.update(1.f / 60.f, {});
+        step(MOUSE_INPUT_LEFT);
 
     return game.phase == Phase::Clear
         && game.profile.stage == 2

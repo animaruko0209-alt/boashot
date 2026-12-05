@@ -128,8 +128,7 @@
   </ItemDefinitionGroup>
 
   <PropertyGroup>
-    <DefaultDxLibDir>$(ProjectDir)dependencies\DxLib</DefaultDxLibDir>
-    <DxLibDir Condition="'$(DxLibDir)'==''">$(DefaultDxLibDir)</DxLibDir>
+    <DxLibDir Condition="'$(DxLibDir)'==''">$(ProjectDir)third_party\DxLib</DxLibDir>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
@@ -156,9 +155,7 @@
     <ClInclude Include="src\ProfileStore.h" />
     <ClInclude Include="src\Renderer.h" />
   </ItemGroup>
-  <Target Name="RestoreDxLib" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)'!='true'">
-    <Exec Condition="'$(DxLibDir)'=='$(DefaultDxLibDir)' And (!Exists('$(DxLibDir)\DxLib.h') Or !Exists('$(DxLibDir)\dxlicense.html'))"
-          Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(ProjectDir)scripts\setup-dxlib.ps1&quot; -Restore" />
+  <Target Name="CheckDxLib" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)'!='true'">
     <Error Condition="!Exists('$(DxLibDir)\DxLib.h')" Text="DxLib.h was not found in DxLibDir: $(DxLibDir)" />
   </Target>
   <Target Name="CopyNotices" AfterTargets="Build">

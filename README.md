@@ -47,7 +47,7 @@
 
 ## ビルド
 
-Visual Studio 2022の「C++によるデスクトップ開発」とWindows SDKが必要です。
+Visual Studio 2022の「C++によるデスクトップ開発」、MSVC v143のx64/x86ビルドツール、Windows SDKが必要です。
 
 ```powershell
 # ゲームのReleaseビルド
@@ -57,9 +57,9 @@ powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Configuration Releas
 powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Tests
 ```
 
-または `boashot.sln` を Visual Studio で開き、Debug | x64 を選んで F5 を押します。Visual Studio と PowerShell のどちらでも、初回のゲームビルド時に公式の DxLib 3.25a を自動取得します。初回の取得にはインターネット接続が必要です。以降は取得済みの SDK を再利用します。既存 SDK を利用する場合は `DxLibDir` をヘッダー・LIB のあるフォルダに指定できます。
+または、Gitでクローンしたフォルダー内の `boashot.sln` を Visual Studio で開き、`Debug | x64` を選んで F5 を押します。DxLib 3.25a はリポジトリに同梱されており、クローン後は DxLib の追加ダウンロードやパス設定なしでビルドできます。
 
-SDKはGit管理対象外の `dependencies/DxLib` に配置します。セットアップ時に公式ヘッダーのCP932をローカルコピー内でUTF-8に変換し、プロジェクトの `/utf-8` 設定と合わせています。
+`third_party/DxLib` には、x64とWin32（ソリューション上はx86）のDebug（`/MTd`）とRelease（`/MT`）向けライブラリ、`/utf-8` 設定に合わせたUTF-8ヘッダー、著作権表示 `dxlicense.html` が入っています。別のSDKを使う場合は、`DxLibDir` にそのヘッダーとライブラリがあるフォルダーを指定できます。
 
 - [DxLib公式ダウンロード](https://dxlib.xsrv.jp/dxdload.html)
 - [公式Visual Studio 2022設定手順](https://dxlib.xsrv.jp/use/dxuse_vscom2022.html)

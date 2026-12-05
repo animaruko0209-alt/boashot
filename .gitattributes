@@ -3,6 +3,11 @@
 ###############################################################################
 * text=auto
 
+# Keep the vendored SDK bytes intact on checkout.
+/third_party/DxLib/*.h -text
+/third_party/DxLib/*.html -text
+/third_party/DxLib/*.lib binary
+
 ###############################################################################
 # Set default behavior for command prompt diff.
 #

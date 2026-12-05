@@ -26,4 +26,9 @@
     <ClInclude Include="src\ProfileStore.h"><Filter>ヘッダー ファイル</Filter></ClInclude>
     <ClInclude Include="src\Renderer.h"><Filter>ヘッダー ファイル</Filter></ClInclude>
   </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="assets\JetSprites.rc"><Filter>リソース ファイル</Filter></ResourceCompile>
+    <Image Include="assets\player-jet.png"><Filter>リソース ファイル</Filter></Image>
+    <Image Include="assets\enemy-jet.png"><Filter>リソース ファイル</Filter></Image>
+  </ItemGroup>
 </Project>

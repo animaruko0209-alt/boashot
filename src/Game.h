@@ -10,15 +10,17 @@
 namespace boa {
 
 // 座標と半径はピクセル、時間とクールタイムは秒で扱う。
-constexpr int Width = 720, Height = 960, Top = 120, Bottom = 850;
+constexpr int Width = 720, Height = 960, Top = 120, DefaultArenaHeight = 730;
 constexpr float Pi = 3.14159265f;
 
-constexpr float AbsorbDuration = 2.4f, CooldownRatio = .9f;
+constexpr float AbsorbDuration = 3.f, CooldownRatio = .9f;
+constexpr float AbsorbHoldTime = .3f;
 // チャージ・グレネード・バリアの消費量
 constexpr float MinCharge = 8.f, GrenadeCost = 50.f, BarrierRate = 14.f;
 constexpr float ExplosionRadius = 110.f, ExplosionDuration = .42f;
 constexpr float ParadeCost = 20.f, ParadeDuration = 6.f, TerrainRadius = 94.f;
 constexpr int MaxLevel = 10;
+constexpr float LevelUpFlashDuration = .45f;
 
 struct Vec {
     float x = 0, y = 0;
@@ -51,9 +53,9 @@ enum class Action {
     Barrier
 };
 
-// ホイールの選択順と、HUDに並べる順番をそろえる。
+// ホイールを下に回すと、HUDに並んだ順に選択が進む。
 inline constexpr std::array ActionOrder{Action::Charge, Action::Grenade, Action::Barrier};
-Action cycleAction(Action selected, int steps);
+Action cycleAction(Action selected, int wheelSteps);
 
 enum class ShotKind {
     Charge,
@@ -95,6 +97,7 @@ struct Bullet {
     bool rock = false, alive = true, crossfire = false;
     // 吸収量
     float energy = 1.5f, damage = 14, radius = 7;
+    std::optional<float> enteredConeAt;
 };
 
 struct Shot {
@@ -123,6 +126,7 @@ struct Enemy {
 struct Wreck {
     Vec p;
     bool alive = true;
+    std::optional<float> enteredConeAt;
 };
 
 struct Explosion {
@@ -144,12 +148,14 @@ struct Stats {
 // 1回の出撃とステージ進行を管理する。入力を受け取り、DxLib に依存せずに戦闘を進める。
 class Game {
 public:
+    explicit Game(int arenaHeight = DefaultArenaHeight);
+
     Profile profile;
     Phase phase = Phase::Title;
     Action selected = Action::Charge;
 
     // 自機の状態と、戦闘・被弾・ステージクリアの経過時間。
-    Vec player{Width / 2, Bottom - 50};
+    Vec player;
     float hp = 100, energy = 35, charge = 0, clock = 0, invulnerable = 0;
     float shake = 0, flash = 0, clearDelay = -1;
 
@@ -159,7 +165,7 @@ public:
         bossSpawned = false, skillUnlocked = false;
 
     int wave = 0, nextId = 1, stage = 1, level = 1;
-    float levelXp = 0;
+    float levelXp = 0, levelUpFlash = 0;
     Stats stats;
 
     // 戦闘中の物体とエフェクト。描画は更新が終わった時点の内容を参照する。
@@ -170,6 +176,8 @@ public:
     std::vector<Wreck> wrecks;
     std::vector<Explosion> explosions;
 
+    int arenaHeight() const { return arenaHeight_; }
+    int bottom() const { return Top + arenaHeight_; }
     float capacity() const { return 120.f + (level - 1) * 20.f; }
     float maxHp() const { return 100.f + (level - 1) * 8.f; }
     float xpToNextLevel() const { return level < MaxLevel ? 45.f + (level - 1) * 20.f : 0.f; }
@@ -191,12 +199,14 @@ public:
     void enemyFire(Enemy& enemy);
 
 private:
+    int arenaHeight_;
     uint32_t randomState = 0xB0A501u;
     float nextHazard = 0;
 
     float random();
     void cancelCharge();
     void endAbsorb();
+    bool readyToAbsorb(Vec p, std::optional<float>& enteredConeAt, float dt) const;
     void addLevelXp(float amount);
     void gainEnergy(float amount);
     bool spendEnergy(float amount);
@@ -209,7 +219,7 @@ private:
     void launchCharge();
     void launchGrenade();
     void updateBullets(float dt);
-    void updateWeapons(float dt);
+    void updateWeapons(float dt, bool actionReleased);
     void updateEnemies(float dt);
     void updateWrecks(float dt);
     void updateGimmick();

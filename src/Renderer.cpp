@@ -13,11 +13,19 @@ struct Rgb {
 
 constexpr Rgb CyanRgb{77, 227, 233}, GoldRgb{255, 198, 98};
 constexpr Rgb RedRgb{255, 100, 116}, VioletRgb{174, 166, 255};
-const unsigned Ink = GetColor(7, 13, 27), White = GetColor(228, 241, 247);
+constexpr Rgb WhiteRgb{228, 241, 247}, TrackRgb{30, 43, 59};
+constexpr Rgb AbsorbRgb{66, 217, 199}, XpRgb{174, 155, 255};
+const unsigned Ink = GetColor(7, 13, 27), White = WhiteRgb.color();
 const unsigned Cyan = CyanRgb.color(), Gold = GoldRgb.color();
 const unsigned Red = RedRgb.color(), Muted = GetColor(120, 148, 169);
 const unsigned Violet = VioletRgb.color(), Green = GetColor(132, 233, 169);
-const unsigned Track = GetColor(30, 43, 59), Rule = GetColor(39, 62, 78);
+const unsigned Track = TrackRgb.color(), Rule = GetColor(39, 62, 78);
+const unsigned Panel = GetColor(13, 22, 38);
+const unsigned PlayerHp = GetColor(131, 223, 131), Energy = GetColor(91, 168, 255);
+const unsigned StageProgress = GetColor(145, 168, 190), BossHp = GetColor(255, 100, 128);
+const unsigned Cooldown = GetColor(150, 162, 178);
+constexpr int BottomHudHeight = Height - Top - DefaultArenaHeight;
+constexpr int PanelHeight = 620, PanelGap = 18, MinPanelWidth = 184, MaxPanelWidth = 320;
 
 unsigned blendColor(Rgb from, Rgb to, float amount) {
     const auto blend = [amount](int start, int end) {
@@ -26,14 +34,12 @@ unsigned blendColor(Rgb from, Rgb to, float amount) {
     return GetColor(blend(from.red, to.red), blend(from.green, to.green), blend(from.blue, to.blue));
 }
 
-unsigned absorbColor(const Game& g) {
-    // 通常は水色、オンパレード中は紫で始め、残り半分で黄色、約0.3秒前で赤にする。
+unsigned absorbColor(float elapsedTime, Rgb start) {
+    // 残り半分で黄色、残り8分の1で赤にする。
     constexpr float GoldAt = .5f, RedAt = .875f;
-    const float elapsed = clamp(g.absorbTime / AbsorbDuration, 0.f, RedAt);
-    if (elapsed < GoldAt) {
-        const Rgb start = g.onParadeTime > 0 ? VioletRgb : CyanRgb;
+    const float elapsed = clamp(elapsedTime / AbsorbDuration, 0.f, RedAt);
+    if (elapsed < GoldAt)
         return blendColor(start, GoldRgb, elapsed / GoldAt);
-    }
     return blendColor(GoldRgb, RedRgb, (elapsed - GoldAt) / (RedAt - GoldAt));
 }
 
@@ -72,46 +78,45 @@ std::wstring seconds(float value) {
     return std::to_wstring(tenths / 10) + L"." + std::to_wstring(tenths % 10) + L" 秒";
 }
 
-void background(float time) {
-    ClearDrawScreen();
-    box(0, 0, Width, Height, Ink);
+void background(float time, int x = 0, int worldTop = 0, int height = Height, float scale = 1.f) {
+    const int width = static_cast<int>(std::lround(Width * scale));
+    const int tileHeight = std::max(1, static_cast<int>(std::lround(Height * scale)));
+    int firstTile = worldTop % tileHeight;
+    if (firstTile > 0)
+        firstTile -= tileHeight;
+    box(x, 0, width, height, Ink);
 
-    // 星を3層に分け、流れる速さの差で縦スクロールを見せる。
+    // 同じ座標系で星を繰り返し、戦闘領域の上下でも背景をつなげる。
     for (int layer = 0; layer < 3; ++layer) {
+        const unsigned color = layer == 2
+            ? GetColor(121, 164, 184)
+            : GetColor(29 + layer * 20, 48 + layer * 20, 70 + layer * 20);
+        const int starWidth = std::max(1, static_cast<int>(std::lround(2 * scale)));
+        const int starHeight = std::max(1, static_cast<int>(std::lround((layer == 2 ? 3 : 2) * scale)));
         for (int i = 0; i < 65; ++i) {
-            const int x = (i * 157 + layer * 263) % static_cast<int>(Width);
-            const int y = static_cast<int>(std::fmod(i * 73.f + layer * 117 + time * (18 + layer * 35), Height));
-            unsigned c = layer == 2
-                ? GetColor(121, 164, 184)
-                : GetColor(29 + layer * 20, 48 + layer * 20, 70 + layer * 20);
-            box(x, y, 2, layer == 2 ? 3 : 2, c);
+            const int starX = (i * 157 + layer * 263) % Width;
+            const double starY = std::fmod(i * 73.f + layer * 117 + time * (18 + layer * 35), Height);
+            for (int tile = firstTile; tile < height; tile += tileHeight) {
+                const int y = tile + static_cast<int>(starY * scale);
+                if (y + starHeight > 0 && y < height)
+                    box(x + static_cast<int>(starX * scale), y, starWidth, starHeight, color);
+            }
         }
     }
 
-    Vec planet{Width + 40, 550 + time * 9.f};
+    Vec planet{x + (Width + 40) * scale, worldTop + (550 + time * 9.f) * scale};
     SetDrawBlendMode(DX_BLENDMODE_ALPHA, 100);
-    circle(planet, 328, GetColor(19, 29, 49));
-    circle(planet, 328, GetColor(65, 105, 127), false);
-    circle(planet, 339, GetColor(40, 68, 88), false);
+    circle(planet, 328 * scale, GetColor(19, 29, 49));
+    circle(planet, 328 * scale, GetColor(65, 105, 127), false);
+    circle(planet, 339 * scale, GetColor(40, 68, 88), false);
     SetDrawBlendMode(DX_BLENDMODE_NOBLEND, 0);
 }
 
-void ship(Vec p, float time, bool absorbing, float scale = 1) {
-    auto point = [&](float x, float y) {
-        return p + Vec{y * scale, -x * scale};
-    };
-
-    const unsigned engine = absorbing ? Cyan : Gold;
-    for (float side : {-1.f, 1.f}) {
-        const float tail = -34.f + std::sin(time * 44.f + side) * 6.f;
-        triangle(point(-17, side * 10), point(tail, side * 14), point(-17, side * 18), engine);
-        triangle(point(12, side * 5), point(-21, side * 25), point(-17, side * 6), Cyan);
-        triangle(point(0, side * 13), point(-17, side * 23), point(-14, side * 13), White);
-    }
-
-    triangle(point(29, 0), point(-20, -10), point(-20, 10), White);
-    triangle(point(14, 0), point(-5, -5), point(-5, 5), GetColor(9, 54, 78));
-    circle(p, 2 * scale, White);
+void drawJet(Vec p, int graph, float scale) {
+    // 右向きの自機と左向きの敵機を回転し、それぞれ画面上と画面下へ向ける。
+    SetDrawMode(DX_DRAWMODE_BILINEAR);
+    DrawRotaGraphF(p.x, p.y, scale, -Pi / 2, graph, TRUE);
+    SetDrawMode(DX_DRAWMODE_NEAREST);
 }
 
 void cone(const Game& g) {
@@ -120,7 +125,7 @@ void cone(const Game& g) {
 
     constexpr int segments = 28;
     float a = g.halfAngle(), r = g.range();
-    const unsigned color = absorbColor(g);
+    const unsigned color = absorbColor(g.absorbTime, g.onParadeTime > 0 ? VioletRgb : CyanRgb);
 
     // 敵弾を見失わないよう塗りは半透明にし、色の変化は輪郭でも分かるようにする。
     SetDrawBlendMode(DX_BLENDMODE_ALPHA, 41);
@@ -159,8 +164,8 @@ void meterFill(int x, int y, int w, float amount, float maximum, unsigned color)
         box(x, y, filled, 8, color);
 }
 
-void meter(int x, int y, int w, float amount, float maximum, unsigned color) {
-    box(x, y, w, 8, Track);
+void meter(int x, int y, int w, float amount, float maximum, unsigned color, unsigned track = Track) {
+    box(x, y, w, 8, track);
     meterFill(x, y, w, amount, maximum, color);
 }
 
@@ -212,7 +217,7 @@ void drawShot(const Shot& shot) {
     circle(shot.p, shot.radius * .5f, White);
 }
 
-void drawBullet(const Bullet& bullet) {
+void drawBullet(const Bullet& bullet, float absorbTime) {
     const Vec p = bullet.p;
     const float r = bullet.radius;
     if (bullet.rock) {
@@ -222,30 +227,61 @@ void drawBullet(const Bullet& bullet) {
         return;
     }
 
+    const float progress = bullet.enteredConeAt
+        ? clamp((absorbTime - *bullet.enteredConeAt) / AbsorbHoldTime, 0.f, 1.f)
+        : 0.f;
+    const float scale = 1.f - .78f * progress;
+    // 縮めるのは描画だけ。弾の当たり判定には元の半径を使う。
+    const auto drawLayer = [&](float radius, unsigned color) {
+        if (progress > 0.f)
+            DrawCircleAA(p.x, p.y, std::max(.5f, radius * scale), 16, color);
+        else
+            circle(p, radius, color);
+    };
+
     const unsigned color = bullet.crossfire ? Green : Cyan;
     SetDrawBlendMode(DX_BLENDMODE_ADD, 65);
-    circle(p, r + 5, color);
+    drawLayer(r + 5, color);
     SetDrawBlendMode(DX_BLENDMODE_NOBLEND, 0);
-    circle(p, r, color);
-    circle(p, std::max(1.f, r * .4f), White);
+    drawLayer(r, color);
+    drawLayer(std::max(1.f, r * .4f), White);
 }
 
-void veil() {
+void veil(const Game& g) {
     SetDrawBlendMode(DX_BLENDMODE_ALPHA, 225);
-    box(0, Top, Width, Bottom - Top, Ink);
+    box(0, Top, Width, g.arenaHeight(), Ink);
     SetDrawBlendMode(DX_BLENDMODE_NOBLEND, 0);
 }
 
 } // namespace
 
-void Renderer::createFonts() {
+bool Renderer::initialize() {
+    if (GetDrawScreenSize(&screenWidth, &screenHeight) < 0 || screenWidth <= 0 || screenHeight <= 0)
+        return false;
+
+    const int sideSpace = (screenWidth - Width) / 2 - PanelGap * 2;
+    if (screenHeight >= PanelHeight && sideSpace >= MinPanelWidth)
+        panelWidth = std::min(MaxPanelWidth, sideSpace);
+
+    const int hudHeight = panelWidth > 0 ? 0 : BottomHudHeight;
+    arenaHeight_ = panelWidth > 0 ? screenHeight
+        : std::max(DefaultArenaHeight, screenHeight - Top - hudHeight);
+    scene = MakeScreen(Width, std::max(Height, Top + arenaHeight_ + hudHeight));
+    playerJet = LoadGraphToResource(L"BOASHOT_PLAYER_JET", L"PNG");
+    enemyJet = LoadGraphToResource(L"BOASHOT_ENEMY_JET", L"PNG");
+    if (scene < 0 || playerJet < 0 || enemyJet < 0)
+        return false;
     fontSmall = CreateFontToHandle(L"Yu Gothic UI", 17, 4, DX_FONTTYPE_ANTIALIASING_4X4);
     fontBody = CreateFontToHandle(L"Yu Gothic UI", 23, 5, DX_FONTTYPE_ANTIALIASING_4X4);
     fontTitle = CreateFontToHandle(L"Yu Gothic UI", 34, 7, DX_FONTTYPE_ANTIALIASING_4X4);
     fontHero = CreateFontToHandle(L"Bahnschrift", 104, 9, DX_FONTTYPE_ANTIALIASING_4X4);
+    return true;
 }
 
-void Renderer::deleteFonts() {
+void Renderer::shutdown() {
+    DeleteGraph(scene);
+    DeleteGraph(playerJet);
+    DeleteGraph(enemyJet);
     DeleteFontToHandle(fontSmall);
     DeleteFontToHandle(fontBody);
     DeleteFontToHandle(fontTitle);
@@ -262,6 +298,18 @@ void Renderer::centered(int y, const std::wstring& value, unsigned color, int fo
 
     int w = GetDrawStringWidthToHandle(value.c_str(), static_cast<int>(value.size()), font);
     text((Width - w) / 2, y, value, color, font);
+}
+
+void Renderer::playerSprite(Vec p, float time, bool absorbing, float scale) const {
+    const unsigned exhaust = absorbing ? Cyan : Gold;
+    for (float side : {-1.f, 1.f}) {
+        const float x = side * 3.f;
+        const float tail = 34.f + std::sin(time * 44.f + side) * 5.f;
+        triangle(p + Vec{(x - 2.5f) * scale, 25 * scale},
+                 p + Vec{x * scale, tail * scale},
+                 p + Vec{(x + 2.5f) * scale, 25 * scale}, exhaust);
+    }
+    drawJet(p, playerJet, .048f * scale);
 }
 
 void Renderer::enemySprite(const Enemy& e, const Game& g) const {
@@ -302,6 +350,8 @@ void Renderer::enemySprite(const Enemy& e, const Game& g) const {
             circle(p, 44, Violet, false);
             circle(p, 36 + std::sin(g.clock * 22.f) * 4.f, Violet, false);
         }
+    } else if (e.kind == EnemyKind::Scout) {
+        drawJet(p, enemyJet, .036f);
     } else {
         float r = e.kind == EnemyKind::Heavy ? 34.f : 23.f;
         triangle(p + Vec{0, r}, p + Vec{-r * .7f, -r * .8f}, p + Vec{r * .7f, -r * .8f}, color);
@@ -324,14 +374,14 @@ void Renderer::drawHud(const Game& g) const {
     text(20, 13, L"STAGE " + std::to_wstring(g.stage), Muted, fontSmall);
 
     text(20, 42, L"ライフ  " + number(std::ceil(g.hp)) + L" / " + number(g.maxHp()), White, fontSmall);
-    meter(20, 70, 180, g.hp, g.maxHp(), g.hp < 30 ? Red : Green);
+    meter(20, 70, 180, g.hp, g.maxHp(), g.hp <= g.maxHp() * .30f ? Red : PlayerHp);
 
     text(
         220, 13, L"エネルギー  " + number(g.energy) + L" / " + number(g.capacity()),
-        Cyan, fontSmall);
-    // 合計を金色で塗り、使用可能分を水色で重ねてチャージ確保分を示す。
+        Energy, fontSmall);
+    // 合計を金色で塗り、使用可能分を青で重ねてチャージ確保分を示す。
     meter(220, 40, 220, g.energy + g.charge, g.capacity(), Gold);
-    meterFill(220, 40, 220, g.energy, g.capacity(), Cyan);
+    meterFill(220, 40, 220, g.energy, g.capacity(), Energy);
     if (g.charging) {
         const std::wstring status = g.charge >= MinCharge
             ? L"  発射可能"
@@ -339,70 +389,154 @@ void Renderer::drawHud(const Game& g) const {
         text(220, 54, L"チャージ  " + number(g.charge) + status, Gold, fontSmall);
     }
 
-    const std::wstring level = L"Lv " + std::to_wstring(g.level);
-    const float nextLevel = g.xpToNextLevel();
-    if (nextLevel > 0) {
-        text(220, 80, level + L"    " + number(g.levelXp) + L" / " + number(nextLevel), Violet, fontSmall);
-        meter(220, 103, 220, g.levelXp, nextLevel, Violet);
-    } else {
-        text(220, 80, level + L"    MAX", Violet, fontSmall);
-        meter(220, 103, 220, 1, 1, Violet);
-    }
-
-    // 吸収中は残り時間、クールタイム中は再使用までの進み具合を表示する。
-    if (g.absorbing) {
-        const float left = AbsorbDuration - g.absorbTime;
-        const unsigned color = absorbColor(g);
-        text(460, 13, L"吸収中  " + seconds(left), color, fontSmall);
-        meter(460, 40, 240, left, AbsorbDuration, color);
-    } else if (g.absorbCooldown > 0) {
-        text(460, 13, L"吸収クールタイム  " + seconds(g.absorbCooldown), Gold, fontSmall);
-        meter(
-            460, 40, 240, g.absorbCooldownTotal - g.absorbCooldown,
-            g.absorbCooldownTotal, Gold);
-    } else {
-        text(460, 13, L"吸収可能  [右クリック]", Cyan, fontSmall);
-        meter(460, 40, 240, 1, 1, Cyan);
-    }
+    drawLevelMeter(g, 220, 80, 220);
+    drawAbsorbMeter(g, 460, 13, 240);
     if (g.onParadeTime > 0) {
         text(460, 54, L"オンパレード  " + seconds(g.onParadeTime), Violet, fontSmall);
     }
 
-    box(0, Bottom, Width, Height - Bottom, Ink);
-    line(20, Bottom, Width - 20, Bottom, Rule);
-    text(20, Bottom + 60, L"左クリック  発動  /  右クリック  吸収", White, fontSmall);
-    text(380, Bottom + 60, L"ホイール  アクション選択", White, fontSmall);
-    text(20, Bottom + 82, L"WASD / 矢印  移動  /  P  一時停止", Muted, fontSmall);
+    const int bottom = g.bottom();
+    box(0, bottom, Width, BottomHudHeight, Ink);
+    box(20, bottom, Width - 40, 1, Rule);
+    text(20, bottom + 60, L"左クリック  発動  /  右クリック  吸収", White, fontSmall);
+    text(380, bottom + 60, L"ホイール  アクション選択", White, fontSmall);
+    text(20, bottom + 82, L"WASD / 矢印  移動  /  P  一時停止", Muted, fontSmall);
 
+    for (int i = 0; i < static_cast<int>(ActionOrder.size()); ++i) {
+        drawActionCard(g, i, 20 + i * 145, bottom + 6, 135);
+    }
+
+    drawSkill(g, 460, bottom + 8);
+}
+
+void Renderer::drawLevelMeter(const Game& g, int x, int y, int width) const {
+    const std::wstring level = L"Lv " + std::to_wstring(g.level);
+    const float nextLevel = g.xpToNextLevel();
+    const float highlight = g.levelUpFlash / LevelUpFlashDuration;
+    const unsigned color = blendColor(XpRgb, WhiteRgb, highlight);
+    const unsigned track = blendColor(TrackRgb, XpRgb, highlight * .35f);
+    text(x, y, level + (nextLevel > 0
+        ? L"    " + number(g.levelXp) + L" / " + number(nextLevel) : L"    MAX"), color, fontSmall);
+    meter(x, y + 25, width, nextLevel > 0 ? g.levelXp : 1.f, nextLevel > 0 ? nextLevel : 1.f, color, track);
+}
+
+void Renderer::drawAbsorbMeter(const Game& g, int x, int y, int width) const {
+    // 吸収中は残り時間、クールタイム中は再使用までの進み具合を表示する。
+    if (g.absorbing) {
+        const float left = AbsorbDuration - g.absorbTime;
+        const unsigned color = absorbColor(g.absorbTime, AbsorbRgb);
+        text(x, y, L"吸収中  " + seconds(left), color, fontSmall);
+        meter(x, y + 27, width, left, AbsorbDuration, color);
+    } else if (g.absorbCooldown > 0) {
+        text(x, y, L"回復中  " + seconds(g.absorbCooldown), Cooldown, fontSmall);
+        meter(x, y + 27, width, g.absorbCooldownTotal - g.absorbCooldown, g.absorbCooldownTotal, Cooldown);
+    } else {
+        const unsigned ready = AbsorbRgb.color();
+        text(x, y, L"吸収可能", ready, fontSmall);
+        meter(x, y + 27, width, 1, 1, ready);
+    }
+}
+
+void Renderer::drawActionCard(const Game& g, int index, int x, int y, int width) const {
     const wchar_t* labels[] = {L"チャージ", L"グレネード", L"バリア"};
     const std::wstring notes[] = {
         L"長押し → 離す",
         number(GrenadeCost) + L" 消費",
         L"長押し " + number(BarrierRate) + L" / 秒"
     };
-    for (int i = 0; i < static_cast<int>(ActionOrder.size()); ++i) {
-        const int x = 20 + i * 145;
-        const bool selected = g.selected == ActionOrder[i];
-        box(x, Bottom + 6, 135, 47, selected ? Track : Ink);
-        box(x, Bottom + 6, 135, 47, selected ? Gold : Rule, false);
-        text(x + 10, Bottom + 8, labels[i], selected ? Gold : White, fontSmall);
-        text(x + 10, Bottom + 30, notes[i], Muted, fontSmall);
-    }
+    const bool selected = g.selected == ActionOrder[index];
+    box(x, y, width, 47, selected ? Track : Ink);
+    box(x, y, width, 47, selected ? Gold : Rule, false);
+    text(x + 10, y + 2, labels[index], selected ? Gold : White, fontSmall);
+    text(x + 10, y + 24, notes[index], Muted, fontSmall);
+}
 
+void Renderer::drawSkill(const Game& g, int x, int y) const {
     if (g.skillUnlocked) {
-        text(460, Bottom + 8, L"I   オンパレード  /  " + number(ParadeCost) + L" 消費", Violet, fontSmall);
-        text(460, Bottom + 30, L"範囲拡大・回復短縮", Muted, fontSmall);
+        text(x, y, L"I   オンパレード", Violet, fontSmall);
+        text(x, y + 22, number(ParadeCost) + L" 消費・範囲拡大", Muted, fontSmall);
     } else {
-        text(460, Bottom + 8, L"スキル  未取得", Muted, fontSmall);
-        text(460, Bottom + 30, L"紫の残骸を吸収すると解放", Muted, fontSmall);
+        text(x, y, L"スキル  未取得", Muted, fontSmall);
+        text(x, y + 22, L"紫の残骸を吸収で解放", Muted, fontSmall);
     }
 }
 
-void Renderer::drawGame(const Game& g) const {
-    background(g.clock);
+void Renderer::drawSideHud(const Game& g, int left, int right, int width, int height, bool saveFailed) const {
+    for (int x : {left, right}) {
+        box(x, 0, width, height, Panel);
+        box(x, 0, 1, height, Rule);
+        box(x + width - 1, 0, 1, height, Rule);
+    }
+    const int y = (height - PanelHeight) / 2;
+    constexpr int Padding = 16;
+    left += Padding;
+    right += Padding;
+    width -= Padding * 2;
 
-    // 弾やエフェクトの描画を上下のHUDの間に制限する。
-    SetDrawArea(0, Top, Width, Bottom);
+    text(left, y + 20, L"STAGE " + std::to_wstring(g.stage), White, fontTitle);
+    box(left, y + 70, width, 1, Rule);
+    const auto boss = std::find_if(g.enemies.begin(), g.enemies.end(), [](const Enemy& enemy) {
+        return enemy.kind == EnemyKind::Boss;
+    });
+    if (boss != g.enemies.end()) {
+        const bool behind = boss->targetBehind(g.player);
+        const bool resting = boss->bossResting();
+        text(left, y + 86, L"BULWARK", BossHp, fontSmall);
+        meter(left, y + 113, width, boss->hp, boss->maxHp, BossHp);
+        text(left, y + 130, behind ? L"後方迎撃中" : resting ? L"反撃のチャンス" : L"弾幕展開中",
+             behind ? Red : resting ? Gold : Cyan, fontSmall);
+    } else {
+        text(left, y + 86, L"ステージ進行", Muted, fontSmall);
+        meter(left, y + 113, width, g.clock, g.bossAt(), StageProgress);
+    }
+
+    text(left, y + 177, L"HP  " + number(std::ceil(g.hp)) + L" / " + number(g.maxHp()), White);
+    meter(left, y + 211, width, g.hp, g.maxHp(), g.hp <= g.maxHp() * .30f ? Red : PlayerHp);
+
+    text(left, y + 246, L"エネルギー", Energy);
+    text(left, y + 274, number(g.energy) + L" / " + number(g.capacity()), White, fontSmall);
+    // 金色は確保したチャージ分、青は未使用のエネルギー。
+    meter(left, y + 301, width, g.energy + g.charge, g.capacity(), Gold);
+    meterFill(left, y + 301, width, g.energy, g.capacity(), Energy);
+    if (g.charging) {
+        text(left, y + 319, L"チャージ  " + number(g.charge)
+            + (g.charge >= MinCharge ? L"  発射可能" : L" / " + number(MinCharge)), Gold, fontSmall);
+    }
+
+    drawLevelMeter(g, left, y + 367, width);
+
+    box(left, y + 433, width, 1, Rule);
+    text(left, y + 452, L"吸収", White);
+    drawAbsorbMeter(g, left, y + 483, width);
+    if (g.onParadeTime > 0)
+        text(left, y + 532, L"強化中  " + seconds(g.onParadeTime), Violet, fontSmall);
+    if (saveFailed)
+        text(left, y + 572, L"進行データ保存エラー", Red, fontSmall);
+
+    text(right, y + 25, L"アクション", White);
+    text(right, y + 60, L"ホイールで切り替え", Muted, fontSmall);
+    for (int i = 0; i < static_cast<int>(ActionOrder.size()); ++i)
+        drawActionCard(g, i, right, y + 99 + i * 57, width);
+
+    box(right, y + 283, width, 1, Rule);
+    text(right, y + 305, L"スキル", White);
+    drawSkill(g, right, y + 343);
+
+    box(right, y + 407, width, 1, Rule);
+    text(right, y + 429, L"操作", White);
+    text(right, y + 466, L"WASD / 矢印  移動", Muted, fontSmall);
+    text(right, y + 493, L"左クリック  発動", Muted, fontSmall);
+    text(right, y + 520, L"右クリック  吸収", Muted, fontSmall);
+    text(right, y + 547, L"P / Esc  一時停止", Muted, fontSmall);
+}
+
+void Renderer::drawGame(const Game& g, bool sideHud) const {
+    const int bottom = g.bottom();
+    const int height = sideHud ? bottom : bottom + BottomHudHeight;
+    background(g.clock, 0, 0, height);
+
+    // 弾やエフェクトを、その画面の戦闘範囲だけに描く。
+    SetDrawArea(0, Top, Width, bottom);
     drawGimmick(g);
     cone(g);
 
@@ -418,7 +552,7 @@ void Renderer::drawGame(const Game& g) const {
     for (const auto& shot : g.shots)
         drawShot(shot);
     for (const auto& bullet : g.bullets)
-        drawBullet(bullet);
+        drawBullet(bullet, g.absorbTime);
 
     for (const auto& explosion : g.explosions) {
         const float remaining = clamp(explosion.life / ExplosionDuration, 0, 1);
@@ -440,7 +574,7 @@ void Renderer::drawGame(const Game& g) const {
     SetDrawBlendMode(DX_BLENDMODE_NOBLEND, 0);
 
     if (g.invulnerable <= 0 || static_cast<int>(g.clock * 16) % 2 == 0) {
-        ship(g.player, g.clock, g.absorbing);
+        playerSprite(g.player, g.clock, g.absorbing);
     }
 
     // 無敵中に機体を点滅させても、当たり判定の目印は表示し続ける。
@@ -456,18 +590,21 @@ void Renderer::drawGame(const Game& g) const {
 
     if (g.flash > 0) {
         SetDrawBlendMode(DX_BLENDMODE_ALPHA, 35);
-        box(0, Top, Width, Bottom - Top, Red);
+        box(0, Top, Width, g.arenaHeight(), Red);
         SetDrawBlendMode(DX_BLENDMODE_NOBLEND, 0);
     }
 
     // HUDと戦闘中の案内はエフェクトの手前に描く。
-    SetDrawArea(0, 0, Width, Height);
-    drawHud(g);
+    SetDrawArea(0, 0, Width, height);
+    if (!sideHud)
+        drawHud(g);
     if (!g.bossSpawned) {
-        const float progress = clamp(g.clock / g.bossAt(), 0, 1);
-        box(20, Top - 4, static_cast<int>((Width - 40) * progress), 2, Cyan);
-        if (g.clock < 4)
-            centered(144, L"右クリックで吸収。ホイールで選び、左クリックで発動", Cyan, fontSmall);
+        if (!sideHud) {
+            const float progress = clamp(g.clock / g.bossAt(), 0, 1);
+            box(20, Top - 4, static_cast<int>((Width - 40) * progress), 2, StageProgress);
+            if (g.clock < 4)
+                centered(144, L"右クリックで吸収。ホイールで選び、左クリックで発動", Cyan, fontSmall);
+        }
         if (g.clock > g.bossAt() - 3)
             centered(300, L"WARNING  /  大型機接近", Red, fontTitle);
     }
@@ -492,18 +629,21 @@ void Renderer::drawGame(const Game& g) const {
     if (hazard)
         text(28, 123, hazard, Gold, fontSmall);
 
-    for (const auto& e : g.enemies)
-        if (e.kind == EnemyKind::Boss) {
+    if (!sideHud) {
+        for (const auto& e : g.enemies) {
+            if (e.kind != EnemyKind::Boss)
+                continue;
             text(20, Top + 4, L"BULWARK", Muted, fontSmall);
-            meter(130, Top + 9, Width - 150, e.hp, e.maxHp, Red);
+            meter(130, Top + 9, Width - 150, e.hp, e.maxHp, BossHp);
             const bool rearAttack = e.targetBehind(g.player);
             const bool resting = e.bossResting();
             text(460, 80, rearAttack ? L"後方迎撃中" : resting ? L"反撃のチャンス" : L"弾幕展開中",
                  rearAttack ? Red : resting ? Gold : Cyan, fontSmall);
         }
+    }
 
     if (g.energy < 1 && g.charge < 1 && g.clearDelay < 0) {
-        centered(Bottom - 43, L"エネルギー不足  /  敵弾を吸収しよう", Gold, fontSmall);
+        centered(bottom - 43, L"エネルギー不足  /  敵弾を吸収しよう", Gold, fontSmall);
     }
 }
 
@@ -517,7 +657,7 @@ void Renderer::title(const Game& g, float time) const {
     centered(416, L"ホイールでアクションを選び、左クリックで発動。", Muted);
     centered(766, L"Enter  出撃   /   STAGE " + std::to_wstring(g.profile.stage), Gold, fontTitle);
     centered(824, L"Esc  終了", Muted, fontSmall);
-    ship({Width / 2, 623}, time, true, 3);
+    playerSprite({Width / 2, 623}, time, true, 3);
     line(Width / 2, 690, Width / 2, 730, Cyan);
     for (int i = 0; i < 8; ++i) {
         const float offset = std::fmod(time * 85 + i * 43, 300.f);
@@ -526,36 +666,73 @@ void Renderer::title(const Game& g, float time) const {
 }
 
 void Renderer::drawScene(const Game& g, float menuTime, bool saveFailed) const {
-    if (g.phase == Phase::Title) {
+    const bool titleScreen = g.phase == Phase::Title;
+    const bool sideHud = !titleScreen && panelWidth > 0;
+    const int sourceY = sideHud ? Top : 0;
+    const int sourceHeight = titleScreen ? Height : sideHud ? g.arenaHeight() : g.bottom() + BottomHudHeight;
+
+    SetDrawScreen(scene);
+    SetDrawArea(0, 0, Width, sourceY + sourceHeight);
+    if (titleScreen) {
         title(g, menuTime);
     } else {
-        drawGame(g);
+        drawGame(g, sideHud);
 
         // 一時停止と戦闘結果は、最後に描いた戦闘画面に重ねる。
+        const int offset = (g.arenaHeight() - DefaultArenaHeight) / 2;
         if (g.phase == Phase::Paused) {
-            veil();
-            centered(340, L"PAUSED", White, fontHero);
-            centered(495, L"Enter / P / Esc  再開     Q  タイトル", Gold);
+            veil(g);
+            centered(340 + offset, L"PAUSED", White, fontHero);
+            centered(495 + offset, L"Enter / P / Esc  再開     Q  タイトル", Gold);
         } else if (g.phase == Phase::Clear) {
-            veil();
-            centered(305, L"STAGE CLEAR", Cyan, fontHero);
-            centered(450, L"到達レベル  " + std::to_wstring(g.level), Gold, fontTitle);
+            veil(g);
+            centered(305 + offset, L"STAGE CLEAR", Cyan, fontHero);
+            centered(450 + offset, L"到達レベル  " + std::to_wstring(g.level), Gold, fontTitle);
             centered(
-                520, L"撃破 " + std::to_wstring(g.stats.kills)
+                520 + offset, L"撃破 " + std::to_wstring(g.stats.kills)
                     + L"   回収 " + std::to_wstring(g.stats.absorbed)
                     + L"   獲得エネルギー " + number(g.stats.energyGained),
                 White);
-            centered(570, L"最大チャージ  " + number(g.stats.biggestCharge), Muted);
-            centered(635, L"Enter  次のステージへ     Esc  タイトル", Gold);
+            centered(570 + offset, L"最大チャージ  " + number(g.stats.biggestCharge), Muted);
+            centered(635 + offset, L"Enter  次のステージへ     Esc  タイトル", Gold);
         } else if (g.phase == Phase::GameOver) {
-            veil();
-            centered(340, L"GAME OVER", Red, fontHero);
-            centered(515, L"Enter  同じステージを再挑戦     Esc  タイトル", Gold);
+            veil(g);
+            centered(340 + offset, L"GAME OVER", Red, fontHero);
+            centered(515 + offset, L"Enter  同じステージを再挑戦     Esc  タイトル", Gold);
         }
     }
 
-    if (saveFailed)
+    if (saveFailed && !sideHud)
         centered(3, L"ステージの進行データを読み書きできません。", Red, fontSmall);
+
+    SetDrawScreen(DX_SCREEN_BACK);
+    SetDrawArea(0, 0, screenWidth, screenHeight);
+    ClearDrawScreen();
+    const float scale = std::min({1.f, static_cast<float>(screenWidth) / Width,
+                                  static_cast<float>(screenHeight) / sourceHeight});
+    const int width = static_cast<int>(std::lround(Width * scale));
+    const int height = static_cast<int>(std::lround(sourceHeight * scale));
+    const int x = (screenWidth - width) / 2, y = (screenHeight - height) / 2;
+
+    if (height < screenHeight) {
+        const int worldTop = y - static_cast<int>(std::lround(sourceY * scale));
+        SetDrawArea(x, 0, x + width, screenHeight);
+        background(titleScreen ? menuTime : g.clock, x, worldTop, screenHeight, scale);
+        SetDrawArea(0, 0, screenWidth, screenHeight);
+    }
+    if (scale == 1.f) {
+        DrawRectGraph(x, y, 0, sourceY, Width, sourceHeight, scene, FALSE);
+    } else {
+        SetDrawMode(DX_DRAWMODE_BILINEAR);
+        DrawRectExtendGraph(x, y, x + width, y + height, 0, sourceY, Width, sourceHeight, scene, FALSE);
+        SetDrawMode(DX_DRAWMODE_NEAREST);
+    }
+
+    if (sideHud) {
+        box(x - 1, 0, 1, screenHeight, Rule);
+        box(x + width, 0, 1, screenHeight, Rule);
+        drawSideHud(g, x - PanelGap - panelWidth, x + width + PanelGap, panelWidth, screenHeight, saveFailed);
+    }
 }
 
 } // namespace boa

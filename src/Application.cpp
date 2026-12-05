@@ -11,8 +11,19 @@ int Application::run(const char* commandLine) {
     const std::string args = commandLine;
     const bool smoke = args.find("--smoke") != std::string::npos;
 
-    ChangeWindowMode(TRUE);
-    SetGraphMode(Width, Height, 32);
+    int screenWidth = 1280, screenHeight = 800;
+    if (!smoke) {
+        int desktopWidth = 0, desktopHeight = 0;
+        GetDefaultState(&screenWidth, &screenHeight, nullptr, nullptr, nullptr, nullptr,
+                        &desktopWidth, &desktopHeight);
+        if (desktopWidth > 0 && desktopHeight > 0) {
+            screenWidth = desktopWidth;
+            screenHeight = desktopHeight;
+        }
+        SetFullScreenResolutionMode(DX_FSRESOLUTIONMODE_BORDERLESS_WINDOW);
+    }
+    ChangeWindowMode(smoke ? TRUE : FALSE);
+    SetGraphMode(screenWidth, screenHeight, 32);
 #ifdef _DEBUG
     // DxLib は同じウィンドウ名の二重起動を防ぐため、Debug 版には専用の名前を付ける。
     SetMainWindowText(L"ボアショット / BOASHOT [Debug]");
@@ -28,19 +39,22 @@ int Application::run(const char* commandLine) {
 
     SetDrawScreen(DX_SCREEN_BACK);
     SetBackgroundColor(7, 13, 27);
-    renderer.createFonts();
-
-    // 自動描画はセーブを読み込む前に分岐し、DxLib の終了処理でフォントも解放する。
-    if (smoke) {
-        const bool passed = runSmoke();
+    if (!renderer.initialize()) {
         DxLib_End();
-        return passed ? 0 : 2;
+        return 1;
     }
+    game = Game(renderer.arenaHeight());
 
-    play();
-    renderer.deleteFonts();
+    // 自動描画では通常プレイ用のセーブを読み込まない。
+    int exitCode = 0;
+    if (smoke)
+        exitCode = runSmoke() ? 0 : 2;
+    else
+        play();
+
+    renderer.shutdown();
     DxLib_End();
-    return 0;
+    return exitCode;
 }
 
 void Application::play() {

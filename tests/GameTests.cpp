@@ -92,6 +92,30 @@ const Enemy* findEnemy(const Game& game, int id) {
     return enemy == game.enemies.end() ? nullptr : &*enemy;
 }
 
+void arenaHeightTests() {
+    Game game(1080);
+    game.start();
+    const float bottom = static_cast<float>(game.bottom());
+    check(near(game.player.y, bottom - 50), "a tall arena starts the player near its bottom");
+
+    game.player = {Width, bottom};
+    game.update(Frame, {});
+    check(near(game.player.x, Width - 50) && near(game.player.y, bottom - 24),
+          "the tall arena extends downward and retains the original right boundary");
+
+    game.bullets.push_back(bullet({Width / 2, game.player.y}));
+    game.bullets.push_back(bullet(game.player));
+    game.wrecks.push_back({{Width / 2, game.player.y}});
+    game.update(Frame, {});
+    check(game.hp < game.maxHp(), "enemy bullets can still hit the player near the new bottom");
+    check(game.bullets.size() == 1 && game.wrecks.size() == 1,
+          "bullets and wrecks in the extended area stay active");
+
+    game.player.y = Top;
+    game.update(Frame, {});
+    check(near(game.player.y, Top + 30), "the tall arena retains the upper movement limit");
+}
+
 void absorptionTests() {
     Game game;
     game.start();
@@ -112,10 +136,14 @@ void absorptionTests() {
     pressAbsorb(game);
 
     check(game.absorbing, "right mouse press starts absorption");
+    advance(game, AbsorbHoldTime - Frame);
+    check(game.bullets.size() == 5 && game.stats.absorbed == 0 && near(game.energy, 0),
+          "bullets and their energy remain until the hold time is reached");
+    advance(game, Frame);
     check(game.bullets.size() == 3 && game.stats.absorbed == 2,
-          "one update absorbs all in-range ordinary bullets");
+          "ordinary bullets are absorbed after the configured hold time");
     check(near(game.energy, 10) && near(game.stats.energyGained, 10),
-          "full bullet energy available immediately");
+          "completing absorption grants the full bullet energy");
     check(game.bullets.back().rock, "rocks remain even inside the active cone");
 
     game.bullets.push_back(bullet(game.player + Vec{13, 0}));
@@ -127,6 +155,7 @@ void absorptionTests() {
     game.energy = game.capacity() - 1;
     game.bullets.push_back(bullet(game.player + Vec{0, -160}, 6));
     pressAbsorb(game);
+    advance(game, AbsorbHoldTime);
     check(game.bullets.empty(), "ordinary bullet is still removed when storage fills");
     check(near(game.energy, game.capacity()), "absorption clamps energy to cap");
     check(near(game.levelXp, 1) && near(game.stats.energyGained, 1),
@@ -136,8 +165,49 @@ void absorptionTests() {
     game.energy = game.capacity();
     game.bullets.push_back(bullet(game.player + Vec{0, -160}));
     pressAbsorb(game);
+    advance(game, AbsorbHoldTime);
     check(game.bullets.empty() && near(game.levelXp, 0),
           "absorbing at full capacity is safe but does not yield XP");
+}
+
+void absorptionDwellTests() {
+    Game game;
+    const float halfHold = AbsorbHoldTime * .5f;
+    game.start();
+    game.bullets.push_back(bullet(game.player + Vec{0, -180}));
+    game.bullets.push_back(bullet(game.player + Vec{20, -180}));
+    pressAbsorb(game);
+    advance(game, halfHold);
+    game.bullets.back().p = game.player + Vec{200, -50};
+    advance(game, Frame);
+    game.bullets.back().p = game.player + Vec{20, -180};
+    advance(game, halfHold);
+    check(game.stats.absorbed == 1 && game.bullets.size() == 1,
+          "leaving and reentering resets only the affected bullet's timer");
+    advance(game, halfHold + Frame);
+    check(game.stats.absorbed == 2, "a returning bullet can be absorbed after another full hold");
+
+    game.start();
+    game.bullets.push_back(bullet(game.player + Vec{0, -180}));
+    pressAbsorb(game);
+    advance(game, halfHold);
+    releaseAbsorb(game);
+    advance(game, game.absorbCooldown + Frame);
+    pressAbsorb(game);
+    advance(game, halfHold);
+    check(game.stats.absorbed == 0 && game.bullets.size() == 1,
+          "stopping and restarting absorption clears all accumulated time");
+    advance(game, halfHold);
+    check(game.stats.absorbed == 1, "a new absorption can collect the bullet after a full hold");
+
+    game.start();
+    Bullet fastBullet = bullet(game.player + Vec{0, -40});
+    fastBullet.velocity = {0, 195};
+    game.bullets.push_back(fastBullet);
+    pressAbsorb(game);
+    advance(game, .2f);
+    check(game.hp < game.maxHp() && game.stats.absorbed == 0,
+          "a bullet can hit the player before it finishes absorbing");
 }
 
 void cooldownTests() {
@@ -170,12 +240,16 @@ void cooldownTests() {
 
     releaseAbsorb(longUse);
     pressAbsorb(longUse);
-    check(longUse.absorbing && longUse.bullets.empty(), "fresh right mouse press works after cooldown");
+    check(longUse.absorbing && longUse.bullets.size() == 1, "fresh right mouse press works after cooldown");
+    advance(longUse, AbsorbHoldTime);
+    check(longUse.bullets.empty(), "restarted absorption collects in-range bullets after the hold time");
 
     Game limit;
     limit.start();
     pressAbsorb(limit);
-    advance(limit, AbsorbDuration);
+    advance(limit, AbsorbDuration - 2 * Frame);
+    check(limit.absorbing, "holding absorption keeps it active until just before the duration limit");
+    advance(limit, Frame);
     check(!limit.absorbing && limit.absorbCooldown > 0,
           "held absorption stops at its duration limit");
     check(near(limit.absorbCooldownTotal, AbsorbDuration * CooldownRatio),
@@ -247,6 +321,45 @@ void chargeTests() {
 
     releaseAction(game);
     check(game.shots.empty(), "release after absorption cannot fire the cancelled charge");
+
+    game.start();
+    pressAction(game, Action::Charge);
+    advance(game, .6f);
+    const float energyAfterReservation = game.energy;
+    game.bullets.push_back(bullet(game.player));
+    game.update(0.f, {});
+    check(game.hp < game.maxHp() && !game.charging && near(game.charge, 0),
+          "taking damage cancels the active charge");
+    check(near(game.energy, energyAfterReservation) && near(game.levelXp, 0),
+          "damage forfeits reserved energy without awarding XP");
+    advance(game, .05f);
+    check(!game.charging && near(game.energy, energyAfterReservation),
+          "holding the button after damage does not start charging again");
+    releaseAction(game);
+    check(game.shots.empty(), "releasing an interrupted charge cannot fire");
+    pressAction(game, Action::Charge);
+    advance(game, .6f);
+    releaseAction(game);
+    check(game.shots.size() == 1, "pressing again can charge and fire a new shot");
+
+    game.start();
+    pressAction(game, Action::Charge);
+    advance(game, .6f);
+    const float energyBeforeRelease = game.energy;
+    game.bullets.push_back(bullet(game.player));
+    releaseAction(game);
+    check(game.hp < game.maxHp() && !game.charging && near(game.charge, 0) &&
+          game.shots.empty() && near(game.energy, energyBeforeRelease) && near(game.levelXp, 0),
+          "damage on the release frame forfeits the charge before it can fire");
+
+    game.start();
+    pressAction(game, Action::Charge);
+    advance(game, .6f);
+    game.invulnerable = 1.f;
+    game.bullets.push_back(bullet(game.player));
+    releaseAction(game);
+    check(game.hp == game.maxHp() && game.shots.size() == 1,
+          "contact during invulnerability does not interrupt a charge");
 
     // 同じ射線上の２体を貫通させ、弾を止めて２体目へのダメージが１回に限られることを確かめる。
     Game pierce;
@@ -371,7 +484,10 @@ void skillTests() {
           "Gabu defeat leaves an uncollected skill wreck");
 
     pressAbsorb(game);
-    check(game.wrecks.empty() && game.skillUnlocked, "absorption recovers wreck and unlocks the skill");
+    advance(game, AbsorbHoldTime - Frame);
+    check(game.wrecks.size() == 1 && !game.skillUnlocked, "the wreck remains short of the required hold time");
+    advance(game, Frame);
+    check(game.wrecks.empty() && game.skillUnlocked, "completing absorption unlocks the skill from the wreck");
 
     // 先に通常のクールタイムを発生させて、発動が残り時間にも効くことを確かめる。
     advance(game, .4f);
@@ -413,9 +529,13 @@ void progressionTests() {
     game.levelXp = game.xpToNextLevel() - 1;
     game.bullets.push_back(bullet(game.player + Vec{0, -160}));
     pressAbsorb(game);
+    advance(game, AbsorbHoldTime);
     check(game.level == 2 && near(game.levelXp, 5), "earned energy can level up with leftover XP");
     check(game.capacity() > startingCap && game.maxHp() > startingHp,
           "level-up increases capacity and life");
+    check(near(game.levelUpFlash, LevelUpFlashDuration), "level-up starts the XP highlight");
+    advance(game, LevelUpFlashDuration + Frame);
+    check(near(game.levelUpFlash, 0), "the XP highlight ends on its own");
 
     game.energy = GrenadeCost;
     game.levelXp = game.xpToNextLevel() - 1;
@@ -431,6 +551,7 @@ void progressionTests() {
     game.start();
     check(game.phase == Phase::Playing && game.level == 1 && near(game.levelXp, 0),
           "retry resets in-stage growth");
+    check(near(game.levelUpFlash, 0), "retry clears the XP highlight");
     check(near(game.hp, startingHp) && near(game.capacity(), startingCap),
           "retry restores original stats");
 }
@@ -487,8 +608,8 @@ void stageTests() {
     pressAction(game, Action::Charge);
     check(!game.bullets.empty(), "boss fires at its rear even during the front-side pause");
     advance(game, 1.6f);
-    check(game.charging && game.charge >= MinCharge && game.hp < game.maxHp(),
-          "charging in place behind the boss exposes the player to aimed fire");
+    check(!game.charging && near(game.charge, 0) && game.hp < game.maxHp(),
+          "the boss's rear shot damages the player and interrupts the charge");
 
     game.start();
     bool sawBoss = false;
@@ -542,14 +663,14 @@ void stageTests() {
 }
 
 void wheelSelectionTests() {
-    check(cycleAction(Action::Charge, 1) == Action::Grenade &&
-          cycleAction(Action::Grenade, 1) == Action::Barrier &&
-          cycleAction(Action::Barrier, 1) == Action::Charge,
-          "scrolling forward cycles through the three actions");
-    check(cycleAction(Action::Charge, -1) == Action::Barrier,
-          "scrolling backward wraps to the last action");
-    check(cycleAction(Action::Charge, 5) == Action::Barrier &&
-          cycleAction(Action::Barrier, -5) == Action::Charge,
+    check(cycleAction(Action::Charge, -1) == Action::Grenade &&
+          cycleAction(Action::Grenade, -1) == Action::Barrier &&
+          cycleAction(Action::Barrier, -1) == Action::Charge,
+          "scrolling down cycles through the three actions in HUD order");
+    check(cycleAction(Action::Charge, 1) == Action::Barrier,
+          "scrolling up wraps to the bottom action");
+    check(cycleAction(Action::Charge, 5) == Action::Grenade &&
+          cycleAction(Action::Grenade, -5) == Action::Charge,
           "multi-step wheel movement preserves direction and detent count");
 }
 
@@ -608,7 +729,9 @@ void gimmickTests() {
 
 int main() {
     try {
+        arenaHeightTests();
         absorptionTests();
+        absorptionDwellTests();
         cooldownTests();
         chargeTests();
         grenadeTests();

@@ -155,6 +155,13 @@
     <ClInclude Include="src\ProfileStore.h" />
     <ClInclude Include="src\Renderer.h" />
   </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="assets\JetSprites.rc">
+      <AdditionalIncludeDirectories>$(ProjectDir)assets;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ResourceCompile>
+    <Image Include="assets\player-jet.png" />
+    <Image Include="assets\enemy-jet.png" />
+  </ItemGroup>
   <Target Name="CheckDxLib" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)'!='true'">
     <Error Condition="!Exists('$(DxLibDir)\DxLib.h')" Text="DxLib.h was not found in DxLibDir: $(DxLibDir)" />
   </Target>

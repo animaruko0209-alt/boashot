@@ -40,11 +40,11 @@ float shotContact(const Shot& shot, const Enemy& enemy, float radius) {
 
 } // namespace
 
-Action cycleAction(Action selected, int steps) {
+Action cycleAction(Action selected, int wheelSteps) {
     constexpr int count = static_cast<int>(ActionOrder.size());
     const auto position = std::find(ActionOrder.begin(), ActionOrder.end(), selected);
     const int index = static_cast<int>(position - ActionOrder.begin());
-    return ActionOrder[(index + steps % count + count) % count];
+    return ActionOrder[(index - wheelSteps % count + count) % count];
 }
 
 bool Enemy::absorbingShots() const {
@@ -84,7 +84,7 @@ Vec Game::hazardPosition() const {
     case Gimmick::Gravity:
         return {Width / 2, 380};
     case Gimmick::Terrain:
-        return {Width / 2, Top - 110 + std::fmod(std::max(0.f, clock - HazardStart) * 105, Bottom - Top + 250.f)};
+        return {Width / 2, Top - 110 + std::fmod(std::max(0.f, clock - HazardStart) * 105, arenaHeight_ + 250.f)};
     case Gimmick::Crossfire:
         return {Width - 180, 380};
     default:
@@ -92,14 +92,17 @@ Vec Game::hazardPosition() const {
     }
 }
 
+Game::Game(int arenaHeight)
+    : player{Width / 2, static_cast<float>(Top + arenaHeight - 50)}, arenaHeight_(arenaHeight) {}
+
 void Game::start() {
     // 出撃中の成長・弾・スキルは、再挑戦でも初期状態から始める。
     phase = Phase::Playing;
     stage = profile.stage;
     level = 1;
-    levelXp = 0;
+    levelXp = levelUpFlash = 0;
     selected = Action::Charge;
-    player = {Width / 2, Bottom - 50};
+    player = {Width / 2, static_cast<float>(bottom() - 50)};
     hp = maxHp();
     energy = 35;
     charge = 0;
@@ -137,6 +140,23 @@ void Game::endAbsorb() {
     // 開始時のクールタイムを保持し、HUDでは残り時間と回復割合の両方を表示する。
     absorbCooldownTotal = absorbCooldown;
     absorbing = false;
+    for (auto& bullet : bullets)
+        bullet.enteredConeAt.reset();
+    for (auto& wreck : wrecks)
+        wreck.enteredConeAt.reset();
+}
+
+bool Game::readyToAbsorb(Vec p, std::optional<float>& enteredConeAt, float dt) const {
+    if (!inCone(p)) {
+        enteredConeAt.reset();
+        return false;
+    }
+
+    // 対象ごとに、現在の吸収で範囲に入り続けた時間を計る。
+    const float elapsed = std::min(AbsorbDuration, absorbTime + dt);
+    if (!enteredConeAt)
+        enteredConeAt = elapsed;
+    return elapsed - *enteredConeAt >= AbsorbHoldTime - .0001f;
 }
 
 void Game::stopActions() {
@@ -154,6 +174,7 @@ void Game::addLevelXp(float amount) {
     while (level < MaxLevel && levelXp >= xpToNextLevel()) {
         levelXp -= xpToNextLevel();
         ++level;
+        levelUpFlash = LevelUpFlashDuration;
         hp = std::min(maxHp(), hp + 8.f);
         burst(player, 3, 12);
     }
@@ -201,10 +222,7 @@ void Game::controls(const Input& input) {
         absorbing = true;
     }
 
-    if (input.actionRelease) {
-        if (charging) launchCharge();
-        barrierActive = false;
-    }
+    if (input.actionRelease) barrierActive = false;
 
     // 同時に押された場合は、実行できる左クリックのアクションが吸収に優先する。
     if (!input.actionPress) return;
@@ -272,6 +290,7 @@ void Game::update(float dt, const Input& input) {
     invulnerable = std::max(0.f, invulnerable - dt);
     shake = std::max(0.f, shake - dt);
     flash = std::max(0.f, flash - dt);
+    levelUpFlash = std::max(0.f, levelUpFlash - dt);
 
     if (clearDelay < 0)
         updateCombat(dt, input);
@@ -308,9 +327,9 @@ void Game::updateCombat(float dt, const Input& input) {
     }
 
     player.x = clamp(player.x, 32, Width - 50);
-    player.y = clamp(player.y, Top + 30, Bottom - 24);
+    player.y = clamp(player.y, Top + 30, static_cast<float>(bottom() - 24));
 
-    // 移動後の位置でそのフレームの入力を処理し、発射・吸収の判定へ進む。
+    // 移動後の位置でそのフレームの入力を処理する。
     controls(input);
 
     if (clock >= 1.5f + wave * 4.2f && clock < bossAt() - 4) spawnWave();
@@ -320,13 +339,16 @@ void Game::updateCombat(float dt, const Input& input) {
     }
 
     // 自機の弾でボスを倒した場合は、その時点で敵の更新を打ち切る。
-    updateWeapons(dt);
+    updateWeapons(dt, input.actionRelease);
     if (clearDelay < 0) {
         updateEnemies(dt);
         updateGimmick();
         updateBullets(dt);
         updateWrecks(dt);
     }
+
+    // ボタンを離したフレームに被弾した場合も、チャージの中断を優先する。
+    if (input.actionRelease && charging) launchCharge();
 
     // 吸収判定を済ませたあとで、そのフレームの継続時間を加える。
     if (absorbing) {
@@ -363,8 +385,8 @@ void Game::removeExpiredObjects() {
         [](const Wreck& w) { return !w.alive; }), wrecks.end());
 }
 
-void Game::updateWeapons(float dt) {
-    if (charging) {
+void Game::updateWeapons(float dt, bool actionReleased) {
+    if (charging && !actionReleased) {
         float reserve = std::min(energy, 14.f * dt);
         energy -= reserve;
         charge += reserve;
@@ -447,7 +469,7 @@ void Game::updateBullets(float dt) {
         bullet.p = bullet.p + bullet.velocity * dt;
 
         // 吸収とバリアを先に判定し、残った弾だけを機体への接触判定へ回す。
-        if (absorbing && !bullet.rock && (inCone(previous) || inCone(bullet.p))) {
+        if (absorbing && !bullet.rock && readyToAbsorb(bullet.p, bullet.enteredConeAt, dt)) {
             gainEnergy(bullet.energy);
             bullet.alive = false;
             ++stats.absorbed;
@@ -479,7 +501,8 @@ void Game::updateBullets(float dt) {
             }
         }
 
-        if (bullet.p.x < -70 || bullet.p.x > Width + 180 || bullet.p.y < Top - 100 || bullet.p.y > Bottom + 100) {
+        if (bullet.p.x < -70 || bullet.p.x > Width + 180 ||
+            bullet.p.y < Top - 100 || bullet.p.y > bottom() + 100) {
             bullet.alive = false;
         }
     }
@@ -487,14 +510,13 @@ void Game::updateBullets(float dt) {
 
 void Game::updateWrecks(float dt) {
     for (auto& wreck : wrecks) {
-        Vec previous = wreck.p;
         wreck.p.y += 125.f * dt;
 
-        if (absorbing && (inCone(previous) || inCone(wreck.p))) {
+        if (absorbing && readyToAbsorb(wreck.p, wreck.enteredConeAt, dt)) {
             skillUnlocked = true;
             wreck.alive = false;
             burst(wreck.p, 3, 20);
-        } else if (wreck.p.y > Bottom + 70) {
+        } else if (wreck.p.y > bottom() + 70) {
             wreck.alive = false;
         }
     }
@@ -653,7 +675,7 @@ void Game::updateEnemies(float dt) {
         }
 
         if (length(enemy.p - player) < (boss ? 65.f : 27.f) && !barrierActive) hurt(22);
-        if (enemy.p.y > Bottom + 80) enemy.alive = false;
+        if (enemy.p.y > bottom() + 80) enemy.alive = false;
     }
 }
 
@@ -731,6 +753,8 @@ void Game::damageEnemy(Enemy& enemy, float damage, int effect) {
 void Game::hurt(float damage) {
     if (invulnerable > 0 || clearDelay >= 0 || damage <= 0) return;
 
+    charge = 0;
+    charging = false;
     hp = std::max(0.f, hp - damage);
     invulnerable = .7f;
     flash = .12f;

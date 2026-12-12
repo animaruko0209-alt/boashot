@@ -19,11 +19,11 @@ bool near(float a, float b) {
     return std::abs(a - b) < .002f;
 }
 
-void advance(Game& game, float seconds) {
-    // 入力のないフレームを進め、端数の時間は最後のフレームで処理する。
+void advance(Game& game, float seconds, const Input& input = {}) {
+    // フレームを進め、端数の時間は最後のフレームで処理する。
     while (seconds > .0001f) {
         float step = std::min(Frame, seconds);
-        game.update(step, {});
+        game.update(step, input);
         seconds -= step;
     }
 }
@@ -380,6 +380,66 @@ void chargeTests() {
     check(near(pierce.enemies[1].hp, remainingHp), "piercing projectile hits each enemy only once");
 }
 
+void normalShotTests() {
+    Game game;
+    game.start();
+    game.wave = 1; // テスト用のモブだけを配置する。
+    game.level = 3;
+    game.energy = 5;
+    game.selected = Action::Grenade;
+    game.spawnEnemy(EnemyKind::Scout, game.player + Vec{0, -80});
+    game.spawnEnemy(EnemyKind::Scout, game.player + Vec{0, -58});
+    for (auto& enemy : game.enemies) {
+        enemy.age = 3.f;
+        enemy.nextShot = 8.f;
+        check(near(enemy.hp, 25) && near(enemy.maxHp, 25), "scouts start with 25 HP");
+    }
+
+    Input held;
+    held.normalShotHeld = true;
+    game.update(.05f, held);
+    check(near(game.energy, 4) && near(game.levelXp, 1),
+          "pressing the fire key fires a normal shot and spends one energy");
+    check(near(game.enemies[0].hp, 25) && near(game.enemies[1].hp, 20) && game.shots.empty(),
+          "a normal shot hits only the closest enemy for five damage at any level");
+
+    advance(game, .39f, held);
+    check(near(game.energy, 4), "holding the fire key waits at least 0.4 seconds between normal shots");
+    advance(game, .04f, held);
+    check(near(game.energy, 3), "holding the fire key fires again after the 0.4 second interval");
+    advance(game, NormalShotInterval * 3 + Frame * 3, held);
+    check(game.stats.kills == 1 && game.enemies.size() == 1 && near(game.enemies.front().hp, 25),
+          "five normal shots defeat one scout without piercing to the next");
+
+    advance(game, NormalShotInterval, held);
+    check(near(game.energy, 0) && game.shots.empty() && near(game.enemies.front().hp, 25),
+          "holding the fire key cannot fire when energy runs out");
+
+    game.energy = 2;
+    game.update(Frame, held);
+    check(near(game.energy, 1), "holding the fire key resumes shooting after energy is replenished");
+
+    advance(game, NormalShotInterval * 2);
+    check(game.shots.empty() && near(game.energy, 1), "releasing the fire key stops normal shots");
+    game.update(Frame, held);
+    check(near(game.energy, 0), "pressing the fire key again resumes shooting");
+
+    game.start();
+    Input startAbsorb = held;
+    startAbsorb.absorbPress = true;
+    const float energyBeforeAbsorb = game.energy;
+    game.update(Frame, startAbsorb);
+    advance(game, NormalShotInterval * 2, held);
+    check(game.absorbing && game.shots.empty() && near(game.energy, energyBeforeAbsorb),
+          "absorption prevents firing and its energy cost while the fire key is held");
+
+    Input stopAbsorb = held;
+    stopAbsorb.absorbRelease = true;
+    game.update(Frame, stopAbsorb);
+    check(!game.absorbing && game.shots.size() == 1 && near(game.energy, energyBeforeAbsorb - NormalShotCost),
+          "ending absorption resumes shooting while the fire key is held");
+}
+
 void grenadeTests() {
     Game game;
     game.start();
@@ -734,6 +794,7 @@ int main() {
         absorptionDwellTests();
         cooldownTests();
         chargeTests();
+        normalShotTests();
         grenadeTests();
         barrierTests();
         skillTests();

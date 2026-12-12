@@ -21,13 +21,34 @@ bool smokeCapture(const Renderer& renderer, const Game& g, const wchar_t* file) 
 
 // 各場面の開始状態を固定し、1/60秒刻みで入力を再現して画面を保存する。
 bool Application::runSmoke() {
+    constexpr float Frame = 1.f / 60.f;
     auto step = [this](int mouseButtons = 0, int wheelSteps = 0) {
-        game.update(1.f / 60.f, readCombatInput(mouseButtons, wheelSteps));
+        game.update(Frame, readCombatInput(mouseButtons, wheelSteps));
         previousMouseButtons = mouseButtons;
         previousKeys = keys;
     };
 
     if (!smokeCapture(renderer, game, L"smoke-title.png"))
+        return false;
+
+    game.start();
+    const float initialEnergy = game.energy;
+    constexpr int NormalShotWaitFrames = static_cast<int>(NormalShotInterval / Frame) + 2;
+    keys[KEY_INPUT_SPACE] = 1;
+    step();
+    step();
+    if (game.shots.size() != 1 || game.shots.front().kind != ShotKind::Normal ||
+        game.energy != initialEnergy - NormalShotCost)
+        return false;
+    for (int frame = 0; frame < NormalShotWaitFrames; ++frame)
+        step();
+    if (game.energy != initialEnergy - 2 * NormalShotCost)
+        return false;
+
+    keys[KEY_INPUT_SPACE] = 0;
+    for (int frame = 0; frame < NormalShotWaitFrames; ++frame)
+        step();
+    if (game.energy != initialEnergy - 2 * NormalShotCost)
         return false;
 
     game.start();

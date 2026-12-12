@@ -15,6 +15,8 @@ constexpr float Pi = 3.14159265f;
 
 constexpr float AbsorbDuration = 3.f, CooldownRatio = .9f;
 constexpr float AbsorbHoldTime = .3f;
+constexpr float NormalShotCost = 1.f, NormalShotDamage = 5.f;
+constexpr float NormalShotInterval = .4f;
 // チャージ・グレネード・バリアの消費量
 constexpr float MinCharge = 8.f, GrenadeCost = 50.f, BarrierRate = 14.f;
 constexpr float ExplosionRadius = 110.f, ExplosionDuration = .42f;
@@ -59,7 +61,8 @@ Action cycleAction(Action selected, int wheelSteps);
 
 enum class ShotKind {
     Charge,
-    Grenade
+    Grenade,
+    Normal
 };
 
 enum class EnemyKind {
@@ -69,6 +72,8 @@ enum class EnemyKind {
     Gabu,
     Boss
 };
+
+constexpr float ScoutBaseHp = 25.f;
 
 enum class Gimmick {
     None,
@@ -86,6 +91,7 @@ struct Profile {
 struct Input {
     Vec move;
     std::optional<Action> selection;
+    bool normalShotHeld = false;
 
     // 入力を押したフレームと離したフレームだけ、それぞれのフラグを立てる。
     bool absorbPress = false, absorbRelease = false;
@@ -114,7 +120,7 @@ struct Enemy {
     int id = 0;
     EnemyKind kind = EnemyKind::Scout;
     Vec p;
-    float hp = 20, maxHp = 20, age = 0, nextShot = 1.25f, anchorX = 0;
+    float hp = ScoutBaseHp, maxHp = ScoutBaseHp, age = 0, nextShot = 1.25f, anchorX = 0;
     bool alive = true;
 
     bool absorbingShots() const;
@@ -202,6 +208,7 @@ private:
     int arenaHeight_;
     uint32_t randomState = 0xB0A501u;
     float nextHazard = 0;
+    float normalShotCooldown = 0;
 
     float random();
     void cancelCharge();
@@ -216,10 +223,11 @@ private:
     void removeExpiredObjects();
 
     void controls(const Input& input);
+    void launchNormalShot();
     void launchCharge();
     void launchGrenade();
     void updateBullets(float dt);
-    void updateWeapons(float dt, bool actionReleased);
+    void updateWeapons(float dt, const Input& input);
     void updateEnemies(float dt);
     void updateWrecks(float dt);
     void updateGimmick();

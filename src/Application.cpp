@@ -149,7 +149,7 @@ bool Application::pressed(int key) const {
 
 Input Application::readCombatInput(int mouseButtons, int wheelSteps) const {
     Input input;
-    // 移動は押している間、アクションは押した瞬間と離した瞬間を Game に渡す。
+    // 移動と通常弾は押している間、マウス操作は押した瞬間と離した瞬間を Game に渡す。
     input.move = {
         static_cast<float>(
             (keys[KEY_INPUT_D] || keys[KEY_INPUT_RIGHT]) -
@@ -171,6 +171,7 @@ Input Application::readCombatInput(int mouseButtons, int wheelSteps) const {
     input.actionPress = leftHeld && !leftWasHeld;
     input.actionRelease = !leftHeld && leftWasHeld;
     input.skillPress = pressed(KEY_INPUT_I);
+    input.normalShotHeld = keys[KEY_INPUT_SPACE] != 0;
     return input;
 }
 

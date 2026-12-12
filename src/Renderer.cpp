@@ -201,6 +201,12 @@ void drawGimmick(const Game& g) {
 }
 
 void drawShot(const Shot& shot) {
+    if (shot.kind == ShotKind::Normal) {
+        line(shot.p.x, shot.p.y + 14, shot.p.x, shot.p.y, Gold, 3);
+        circle(shot.p, shot.radius, White);
+        return;
+    }
+
     if (shot.kind == ShotKind::Grenade) {
         line(shot.p.x, shot.p.y + 20, shot.p.x, shot.p.y, Red, 3);
         circle(shot.p, shot.radius + 3, Gold, false);
@@ -401,6 +407,7 @@ void Renderer::drawHud(const Game& g) const {
     text(20, bottom + 60, L"左クリック  発動  /  右クリック  吸収", White, fontSmall);
     text(380, bottom + 60, L"ホイール  アクション選択", White, fontSmall);
     text(20, bottom + 82, L"WASD / 矢印  移動  /  P  一時停止", Muted, fontSmall);
+    text(380, bottom + 82, L"Space長押し 通常弾", White, fontSmall);
 
     for (int i = 0; i < static_cast<int>(ActionOrder.size()); ++i) {
         drawActionCard(g, i, 20 + i * 145, bottom + 6, 135);
@@ -528,6 +535,7 @@ void Renderer::drawSideHud(const Game& g, int left, int right, int width, int he
     text(right, y + 493, L"左クリック  発動", Muted, fontSmall);
     text(right, y + 520, L"右クリック  吸収", Muted, fontSmall);
     text(right, y + 547, L"P / Esc  一時停止", Muted, fontSmall);
+    text(right, y + 574, L"Space長押し 通常弾", Muted, fontSmall);
 }
 
 void Renderer::drawGame(const Game& g, bool sideHud) const {
@@ -642,7 +650,7 @@ void Renderer::drawGame(const Game& g, bool sideHud) const {
         }
     }
 
-    if (g.energy < 1 && g.charge < 1 && g.clearDelay < 0) {
+    if (g.energy < NormalShotCost && g.charge < 1 && g.clearDelay < 0) {
         centered(bottom - 43, L"エネルギー不足  /  敵弾を吸収しよう", Gold, fontSmall);
     }
 }
@@ -655,6 +663,7 @@ void Renderer::title(const Game& g, float time) const {
     centered(330, L"敵の猛攻を、自分の弾薬に。", White, fontTitle);
     centered(385, L"右クリックで敵弾を吸収。", Muted);
     centered(416, L"ホイールでアクションを選び、左クリックで発動。", Muted);
+    centered(447, L"スペースを押している間、通常弾を発射。", Muted);
     centered(766, L"Enter  出撃   /   STAGE " + std::to_wstring(g.profile.stage), Gold, fontTitle);
     centered(824, L"Esc  終了", Muted, fontSmall);
     playerSprite({Width / 2, 623}, time, true, 3);

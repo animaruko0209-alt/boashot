@@ -115,6 +115,7 @@ void Game::start() {
     nextId = 1;
     randomState = 0xB0A501u;
     absorbing = charging = barrierActive = bossSpawned = skillUnlocked = false;
+    normalShotCooldown = 0;
 
     bullets.clear();
     shots.clear();
@@ -249,6 +250,14 @@ void Game::controls(const Input& input) {
     }
 }
 
+void Game::launchNormalShot() {
+    Shot shot;
+    shot.kind = ShotKind::Normal;
+    shot.p = shot.previous = player + Vec{0, -25};
+    shot.damage = NormalShotDamage;
+    shots.push_back(shot);
+}
+
 void Game::launchCharge() {
     if (charge < MinCharge) {
         cancelCharge();
@@ -339,7 +348,7 @@ void Game::updateCombat(float dt, const Input& input) {
     }
 
     // 自機の弾でボスを倒した場合は、その時点で敵の更新を打ち切る。
-    updateWeapons(dt, input.actionRelease);
+    updateWeapons(dt, input);
     if (clearDelay < 0) {
         updateEnemies(dt);
         updateGimmick();
@@ -385,14 +394,20 @@ void Game::removeExpiredObjects() {
         [](const Wreck& w) { return !w.alive; }), wrecks.end());
 }
 
-void Game::updateWeapons(float dt, bool actionReleased) {
-    if (charging && !actionReleased) {
+void Game::updateWeapons(float dt, const Input& input) {
+    if (charging && !input.actionRelease) {
         float reserve = std::min(energy, 14.f * dt);
         energy -= reserve;
         charge += reserve;
     }
 
     if (barrierActive && !spendEnergy(BarrierRate * dt)) barrierActive = false;
+
+    normalShotCooldown = std::max(0.f, normalShotCooldown - dt);
+    if (input.normalShotHeld && !absorbing && normalShotCooldown <= 0 && spendEnergy(NormalShotCost)) {
+        launchNormalShot();
+        normalShotCooldown = NormalShotInterval;
+    }
 
     for (auto& shot : shots) {
         shot.previous = shot.p;
@@ -418,7 +433,7 @@ void Game::updateWeapons(float dt, bool actionReleased) {
         } else {
             shot.p.y -= shot.speed * dt;
 
-            // 先にガブの吸収位置を求め、そこまでに接触した敵だけに貫通ダメージを与える。
+            // ガブの吸収位置より手前にいる敵だけが弾に当たる。
             float blockedAt = shot.p.y - 1;
             for (const auto& enemy : enemies) {
                 if (!enemy.alive || !enemy.absorbingShots()) continue;
@@ -426,19 +441,31 @@ void Game::updateWeapons(float dt, bool actionReleased) {
                     shotContact(shot, enemy, enemyRadius(enemy.kind) + shot.radius + 19));
             }
 
+            Enemy* firstTarget = nullptr;
+            float firstContact = blockedAt;
             for (auto& enemy : enemies) {
-                if (!enemy.alive ||
-                    std::find(shot.hit.begin(), shot.hit.end(), enemy.id) != shot.hit.end())
-                    continue;
+                if (!enemy.alive) continue;
 
                 float contact = shotContact(shot, enemy, enemyRadius(enemy.kind) + shot.radius);
                 if (contact < shot.p.y || contact <= blockedAt) continue;
 
+                if (shot.kind == ShotKind::Normal) {
+                    if (contact > firstContact) {
+                        firstContact = contact;
+                        firstTarget = &enemy;
+                    }
+                    continue;
+                }
+
+                if (std::find(shot.hit.begin(), shot.hit.end(), enemy.id) != shot.hit.end()) continue;
                 shot.hit.push_back(enemy.id);
                 damageEnemy(enemy, shot.damage, 1);
             }
 
-            if (blockedAt >= shot.p.y) {
+            if (firstTarget) {
+                shot.alive = false;
+                damageEnemy(*firstTarget, shot.damage, 1);
+            } else if (blockedAt >= shot.p.y) {
                 shot.alive = false;
                 burst({shot.p.x, blockedAt}, 3, 12);
             }
@@ -543,7 +570,7 @@ void Game::spawnEnemy(EnemyKind kind, Vec position) {
         enemy.hp = 44;
         break;
     default:
-        enemy.hp = 22;
+        enemy.hp = ScoutBaseHp;
         break;
     }
 

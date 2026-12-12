@@ -255,7 +255,7 @@ void Game::controls(const Input& input) {
 void Game::launchNormalShot() {
     Shot shot;
     shot.kind = ShotKind::Normal;
-    shot.p = shot.previous = player + Vec{0, -25};
+    shot.p = shot.previous = shotOrigin();
     shot.damage = NormalShotDamage;
     shots.push_back(shot);
 }
@@ -268,9 +268,9 @@ void Game::launchCharge() {
 
     charging = false;
     Shot shot;
-    shot.p = shot.previous = player + Vec{0, -25};
+    shot.p = shot.previous = shotOrigin();
     shot.damage = charge * 2.6f * (1 + .08f * (level - 1));
-    shot.radius = 8 + std::sqrt(charge) * 1.6f;
+    shot.radius = chargeShotRadius();
     shot.speed = 760 + 4 * charge;
     shots.push_back(shot);
 
@@ -285,7 +285,7 @@ void Game::launchCharge() {
 void Game::launchGrenade() {
     Shot shot;
     shot.kind = ShotKind::Grenade;
-    shot.p = shot.previous = player + Vec{0, -25};
+    shot.p = shot.previous = shotOrigin();
     shot.damage = GrenadeBaseDamage * (1 + .08f * (level - 1));
     shot.radius = 9;
     shot.speed = 650;

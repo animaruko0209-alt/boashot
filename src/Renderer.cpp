@@ -211,6 +211,29 @@ void drawGimmick(const Game& g) {
     }
 }
 
+void drawChargeGuide(const Game& g) {
+    if (!g.charging) return;
+
+    const Vec origin = g.shotOrigin();
+    const float radius = g.chargeShotRadius();
+    const int center = static_cast<int>(origin.x);
+    const int left = static_cast<int>(origin.x - radius);
+    const int right = static_cast<int>(origin.x + radius);
+    const int bottom = static_cast<int>(origin.y);
+    const bool ready = g.charge >= MinCharge;
+    const unsigned color = ready ? Gold : Muted;
+
+    SetDrawBlendMode(DX_BLENDMODE_ALPHA, ready ? 30 : 18);
+    box(left, Top, right - left, bottom - Top, color);
+    SetDrawBlendMode(DX_BLENDMODE_ALPHA, ready ? 120 : 64);
+    DrawLine(left, Top, left, bottom, color);
+    DrawLine(right, Top, right, bottom, color);
+    SetDrawBlendMode(DX_BLENDMODE_ALPHA, ready ? 205 : 100);
+    for (int y = bottom; y > Top; y -= 28)
+        DrawLine(center, y, center, std::max(Top, y - 12), color, 2);
+    SetDrawBlendMode(DX_BLENDMODE_NOBLEND, 0);
+}
+
 void drawShot(const Shot& shot) {
     if (shot.kind == ShotKind::Normal) {
         line(shot.p.x, shot.p.y + 14, shot.p.x, shot.p.y, Gold, 3);
@@ -565,6 +588,7 @@ void Renderer::drawGame(const Game& g, bool sideHud) const {
     SetDrawArea(0, Top, Width, bottom);
     drawGimmick(g);
     cone(g);
+    drawChargeGuide(g);
 
     for (const auto& wreck : g.wrecks) {
         const Vec p = wreck.p;
@@ -607,7 +631,7 @@ void Renderer::drawGame(const Game& g, bool sideHud) const {
     circle(g.player, 9, Ink, false);
     circle(g.player, 8, White, false);
     if (g.charging) {
-        circle(g.player + Vec{0, -25}, 7 + std::sqrt(g.charge) * 1.5f, Gold, false);
+        circle(g.shotOrigin(), g.chargeShotRadius(), g.charge >= MinCharge ? Gold : Muted, false);
     }
     if (g.barrierActive) {
         circle(g.player, 54, Violet, false);

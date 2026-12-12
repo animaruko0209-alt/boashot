@@ -191,6 +191,8 @@ public:
     float maxHp() const { return 100.f + (level - 1) * 8.f; }
     float xpToNextLevel() const { return level < MaxLevel ? 45.f + (level - 1) * 20.f : 0.f; }
 
+    Vec shotOrigin() const { return player + Vec{0, -25}; }
+    float chargeShotRadius() const { return 8.f + std::sqrt(charge) * 1.6f; }
     float range() const { return onParadeTime > 0 ? 420.f : 280.f; }
     float halfAngle() const { return onParadeTime > 0 ? .95f : .65f; }
 

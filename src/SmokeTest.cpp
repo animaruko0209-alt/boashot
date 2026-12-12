@@ -99,7 +99,7 @@ bool Application::runSmoke() {
 
     game.profile.stage = 2;
     game.start();
-    game.clock = 15.f;
+    game.clock = 60.f; // 時間が経ったウェーブでもギミックが表示される。
     game.player.y = game.hazardPosition().y + 170.f;
     game.wrecks.push_back({game.player + Vec{0, -225}});
     step(MOUSE_INPUT_RIGHT);
@@ -126,7 +126,6 @@ bool Application::runSmoke() {
     step();
 
     game.start();
-    game.clock = game.bossAt() + 1.f;
     game.bossSpawned = true;
     game.spawnEnemy(EnemyKind::Boss, {Width / 2, Top + 135});
     for (int i = 0; i < 4; ++i) {

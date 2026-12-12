@@ -73,6 +73,17 @@ std::wstring number(float n) {
     return std::to_wstring(static_cast<int>(std::max(0.f, n)));
 }
 
+std::wstring waveLabel(int wave) {
+    return L"WAVE " + std::to_wstring(std::max(1, wave)) + L" / " + std::to_wstring(WavesPerStage);
+}
+
+float stageProgress(const Game& g) {
+    if (g.wave == 0) return 0.f;
+    const float enemiesInWave = static_cast<float>(WaveEnemyCounts[g.wave - 1]);
+    const float remaining = static_cast<float>(g.enemies.size());
+    return (g.wave - 1) + clamp(1.f - remaining / enemiesInWave, 0.f, 1.f);
+}
+
 std::wstring seconds(float value) {
     const int tenths = static_cast<int>(std::ceil(std::max(0.f, value) * 10.f));
     return std::to_wstring(tenths / 10) + L"." + std::to_wstring(tenths % 10) + L" 秒";
@@ -364,7 +375,7 @@ void Renderer::enemySprite(const Enemy& e, const Game& g) const {
         triangle(p + Vec{0, r * .65f}, p + Vec{-r * .4f, -r * .55f}, p + Vec{r * .4f, -r * .55f}, Ink);
         circle(p, 5, color);
     }
-    if (e.nextShot - e.age > 0 && e.nextShot - e.age < .45f && e.age < 7.2f) {
+    if (e.nextShot - e.age > 0 && e.nextShot - e.age < .45f) {
         circle(p + Vec{0, 23}, 13 + std::sin(g.clock * 25) * 3, White, false);
     }
     if (e.hp < e.maxHp) {
@@ -381,6 +392,11 @@ void Renderer::drawHud(const Game& g) const {
 
     text(20, 42, L"ライフ  " + number(std::ceil(g.hp)) + L" / " + number(g.maxHp()), White, fontSmall);
     meter(20, 70, 180, g.hp, g.maxHp(), g.hp <= g.maxHp() * .30f ? Red : PlayerHp);
+    if (!g.bossSpawned) {
+        text(20, 86, waveLabel(g.wave), White, fontSmall);
+        if (g.wave > 0)
+            text(122, 86, L"残り " + std::to_wstring(g.enemies.size()), Muted, fontSmall);
+    }
 
     text(
         220, 13, L"エネルギー  " + number(g.energy) + L" / " + number(g.capacity()),
@@ -492,9 +508,11 @@ void Renderer::drawSideHud(const Game& g, int left, int right, int width, int he
         meter(left, y + 113, width, boss->hp, boss->maxHp, BossHp);
         text(left, y + 130, behind ? L"後方迎撃中" : resting ? L"反撃のチャンス" : L"弾幕展開中",
              behind ? Red : resting ? Gold : Cyan, fontSmall);
-    } else {
-        text(left, y + 86, L"ステージ進行", Muted, fontSmall);
-        meter(left, y + 113, width, g.clock, g.bossAt(), StageProgress);
+    } else if (!g.bossSpawned) {
+        text(left, y + 86, waveLabel(g.wave), White, fontSmall);
+        meter(left, y + 113, width, stageProgress(g), WavesPerStage, StageProgress);
+        if (g.wave > 0)
+            text(left, y + 130, L"残り " + std::to_wstring(g.enemies.size()) + L"体", Muted, fontSmall);
     }
 
     text(left, y + 177, L"HP  " + number(std::ceil(g.hp)) + L" / " + number(g.maxHp()), White);
@@ -606,15 +624,11 @@ void Renderer::drawGame(const Game& g, bool sideHud) const {
     SetDrawArea(0, 0, Width, height);
     if (!sideHud)
         drawHud(g);
-    if (!g.bossSpawned) {
-        if (!sideHud) {
-            const float progress = clamp(g.clock / g.bossAt(), 0, 1);
-            box(20, Top - 4, static_cast<int>((Width - 40) * progress), 2, StageProgress);
-            if (g.clock < 4)
-                centered(144, L"右クリックで吸収。ホイールで選び、左クリックで発動", Cyan, fontSmall);
-        }
-        if (g.clock > g.bossAt() - 3)
-            centered(300, L"WARNING  /  大型機接近", Red, fontTitle);
+    if (!g.bossSpawned && !sideHud) {
+        const float progress = stageProgress(g) / WavesPerStage;
+        box(20, Top - 4, static_cast<int>((Width - 40) * progress), 2, StageProgress);
+        if (g.clock < 4)
+            centered(144, L"右クリックで吸収。ホイールで選び、左クリックで発動", Cyan, fontSmall);
     }
 
     const wchar_t* hazard = nullptr;

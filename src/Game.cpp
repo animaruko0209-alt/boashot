@@ -3,8 +3,10 @@
 namespace boa {
 namespace {
 
-constexpr float HazardStart = 8.f, HazardEnd = 43.f;
+constexpr float HazardStart = 8.f;
+constexpr float FirstWaveDelay = 1.5f;
 constexpr float ShipRadius = 9.f;
+constexpr float EnemyEntryDuration = 1.25f;
 
 float enemyRadius(EnemyKind kind) {
     switch (kind) {
@@ -76,7 +78,7 @@ Gimmick Game::gimmick() const {
 }
 
 Gimmick Game::activeGimmick() const {
-    return clock >= HazardStart && clock < HazardEnd ? gimmick() : Gimmick::None;
+    return !bossSpawned && clock >= HazardStart ? gimmick() : Gimmick::None;
 }
 
 Vec Game::hazardPosition() const {
@@ -284,7 +286,7 @@ void Game::launchGrenade() {
     Shot shot;
     shot.kind = ShotKind::Grenade;
     shot.p = shot.previous = player + Vec{0, -25};
-    shot.damage = 48.f * (1 + .08f * (level - 1));
+    shot.damage = GrenadeBaseDamage * (1 + .08f * (level - 1));
     shot.radius = 9;
     shot.speed = 650;
     shots.push_back(shot);
@@ -320,6 +322,16 @@ void Game::updateCombat(float dt, const Input& input) {
     absorbCooldown = std::max(0.f, absorbCooldown - dt);
     onParadeTime = std::max(0.f, onParadeTime - dt);
 
+    // 撃破済みの敵は前フレームの末尾で取り除かれている。
+    if (!bossSpawned && enemies.empty() && clock >= FirstWaveDelay) {
+        if (wave == WavesPerStage) {
+            spawnEnemy(EnemyKind::Boss, {Width / 2, Top + 40});
+            bossSpawned = true;
+        } else {
+            spawnWave();
+        }
+    }
+
     Vec move = input.move;
     if (length(move) > 1) move = unit(move);
     player = player + move * (310 * dt);
@@ -340,12 +352,6 @@ void Game::updateCombat(float dt, const Input& input) {
 
     // 移動後の位置でそのフレームの入力を処理する。
     controls(input);
-
-    if (clock >= 1.5f + wave * 4.2f && clock < bossAt() - 4) spawnWave();
-    if (!bossSpawned && clock >= bossAt()) {
-        spawnEnemy(EnemyKind::Boss, {Width / 2, Top + 40});
-        bossSpawned = true;
-    }
 
     // 自機の弾でボスを倒した場合は、その時点で敵の更新を打ち切る。
     updateWeapons(dt, input);
@@ -419,16 +425,20 @@ void Game::updateWeapons(float dt, const Input& input) {
 
             // 敵の登録順に関係なく、グレネードは最初の接触位置で爆発する。
             float impactY = shot.p.y - 1;
-            for (const auto& enemy : enemies) {
+            Enemy* directTarget = nullptr;
+            for (auto& enemy : enemies) {
                 if (!enemy.alive) continue;
-                impactY = std::max(impactY,
-                    shotContact(shot, enemy, enemyRadius(enemy.kind) + shot.radius));
+                const float contact = shotContact(shot, enemy, enemyRadius(enemy.kind) + shot.radius);
+                if (contact >= shot.p.y && contact > impactY) {
+                    impactY = contact;
+                    directTarget = &enemy;
+                }
             }
 
-            if (impactY >= shot.p.y || shot.remainingRange <= 0 || shot.p.y <= Top) {
-                shot.p.y = std::max(impactY, shot.p.y);
+            if (directTarget || shot.remainingRange <= 0 || shot.p.y <= Top) {
+                if (directTarget) shot.p.y = impactY;
                 shot.alive = false;
-                explode(shot.p, shot.damage);
+                explode(shot.p, shot.damage, directTarget);
             }
         } else {
             shot.p.y -= shot.speed * dt;
@@ -477,14 +487,22 @@ void Game::updateWeapons(float dt, const Input& input) {
     }
 }
 
-void Game::explode(Vec p, float damage) {
+void Game::explode(Vec p, float directDamage, Enemy* directTarget) {
     explosions.push_back({p});
     burst(p, 2, 34);
     shake = .2f;
+    const float blastDamage = directDamage * (GrenadeBlastBaseDamage / GrenadeBaseDamage);
     for (auto& enemy : enemies) {
-        if (enemy.alive && length(enemy.p - p) <= ExplosionRadius + enemyRadius(enemy.kind)) {
-            damageEnemy(enemy, damage, 2);
+        if (!enemy.alive) continue;
+        if (&enemy == directTarget) {
+            damageEnemy(enemy, directDamage, 2);
+            continue;
         }
+
+        // 爆心から敵の当たり判定の手前までの距離で減衰させる。
+        const float distance = std::max(0.f, length(enemy.p - p) - enemyRadius(enemy.kind));
+        if (distance < ExplosionRadius)
+            damageEnemy(enemy, blastDamage * (1.f - distance / ExplosionRadius), 2);
     }
 }
 
@@ -580,19 +598,22 @@ void Game::spawnEnemy(EnemyKind kind, Vec position) {
 }
 
 void Game::spawnWave() {
-    if (wave % 4 == 2) {
-        spawnEnemy(EnemyKind::Heavy, {175 + (wave % 3) * 135.f, Top - 25});
-        spawnEnemy(EnemyKind::Scout, {570, Top - 115});
-    } else if (wave % 4 == 3) {
-        spawnEnemy(EnemyKind::Rock, {150, Top - 25});
-        spawnEnemy(EnemyKind::Gabu, {Width / 2, Top - 65});
-        spawnEnemy(EnemyKind::Scout, {570, Top - 115});
-    } else {
-        for (int i = 0; i < 4; ++i) {
-            spawnEnemy(EnemyKind::Scout, {160 + i * 135.f, Top - 25 - i * 55.f});
+    ++wave;
+    constexpr int Rows = 3;
+    constexpr std::array FrontCenterEnemies{EnemyKind::Heavy, EnemyKind::Gabu, EnemyKind::Heavy, EnemyKind::Gabu};
+    const int columns = WaveEnemyCounts[wave - 1] / Rows;
+    const float columnSpacing = static_cast<float>(Width) / (columns + 1);
+    for (int row = 0; row < Rows; ++row) {
+        for (int column = 0; column < columns; ++column) {
+            EnemyKind kind = EnemyKind::Scout;
+            if (row == 0) {
+                if (column == columns / 2) kind = FrontCenterEnemies[wave - 1];
+                if (wave == 4 && column == 0) kind = EnemyKind::Rock;
+            }
+            spawnEnemy(kind, {columnSpacing * (column + 1), Top - 34.f - row * 60.f});
+            enemies.back().nextShot += row * .28f + column * .12f;
         }
     }
-    ++wave;
 }
 
 void Game::enemyFire(Enemy& enemy) {
@@ -679,30 +700,30 @@ void Game::updateEnemies(float dt) {
                 enemy.nextShot = enemy.age + .65f;
             }
         } else {
-            // 登場と退場だけ大きく下へ移動し、その間は前方で攻撃を続ける。
-            if (enemy.age < 1.25f) enemy.p.y += 190 * dt;
-            else if (enemy.age > 7.6f) enemy.p.y += 260 * dt;
+            // 画面上から登場し、その後は横に揺れながら攻撃を続ける。
+            const bool entering = enemy.age < EnemyEntryDuration;
+            if (entering) enemy.p.y += 190 * dt;
 
-            if (hazard == Gimmick::Gravity && enemy.age <= 7.6f) {
+            if (hazard == Gimmick::Gravity) {
                 enemy.p.y += (center.y - enemy.p.y) * dt * .24f;
                 enemy.anchorX += (center.x - enemy.anchorX) * dt * .24f;
             }
 
             enemy.p.x = enemy.anchorX + std::sin(enemy.age * 1.7f + enemy.id) * 20;
-            if (hazard == Gimmick::Terrain) {
-                Vec offset = enemy.p - center;
-                float spacing = TerrainRadius + enemyRadius(enemy.kind);
-                if (length(offset) < spacing) enemy.p = center + unit(offset) * spacing;
+
+            // 登場後は戦闘エリア内にとどめる。
+            if (!entering) {
+                const float radius = enemyRadius(enemy.kind);
+                enemy.p.y = clamp(enemy.p.y, Top + radius, bottom() - radius);
             }
 
-            if (enemy.age >= enemy.nextShot && enemy.age < 7.2f) {
+            if (enemy.age >= enemy.nextShot) {
                 enemyFire(enemy);
                 enemy.nextShot += enemy.kind == EnemyKind::Heavy ? 1.35f : 2.f;
             }
         }
 
         if (length(enemy.p - player) < (boss ? 65.f : 27.f) && !barrierActive) hurt(22);
-        if (enemy.p.y > bottom() + 80) enemy.alive = false;
     }
 }
 

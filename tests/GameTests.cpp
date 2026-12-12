@@ -383,7 +383,6 @@ void chargeTests() {
 void normalShotTests() {
     Game game;
     game.start();
-    game.wave = 1; // テスト用のモブだけを配置する。
     game.level = 3;
     game.energy = 5;
     game.selected = Action::Grenade;
@@ -449,13 +448,15 @@ void grenadeTests() {
     select(game, Action::Grenade);
     check(game.shots.empty() && near(game.energy, energy), "selecting grenade does not execute it");
 
-    // 直撃、射線から外れた爆風圏内、爆風圏外の３体でダメージの範囲を確認する。
-    game.spawnEnemy(EnemyKind::Scout, game.player + Vec{0, -143});
+    // 直撃と爆心までの距離が異なる敵を配置し、爆風ダメージの減衰を確認する。
+    game.spawnEnemy(EnemyKind::Heavy, game.player + Vec{0, -143});
     game.spawnEnemy(EnemyKind::Heavy, game.player + Vec{60, -155});
+    game.spawnEnemy(EnemyKind::Heavy, game.player + Vec{105, -155});
     game.spawnEnemy(EnemyKind::Heavy, game.player + Vec{ExplosionRadius + 80, -155});
     int directId = game.enemies[0].id;
     int nearbyId = game.enemies[1].id;
-    int distantId = game.enemies[2].id;
+    int fartherId = game.enemies[2].id;
+    int distantId = game.enemies[3].id;
 
     pressAction(game, Action::Grenade);
     check(game.shots.size() == 1 && game.shots.front().kind == ShotKind::Grenade,
@@ -465,10 +466,15 @@ void grenadeTests() {
     advance(game, .2f);
     const Enemy* direct = findEnemy(game, directId);
     const Enemy* nearby = findEnemy(game, nearbyId);
+    const Enemy* farther = findEnemy(game, fartherId);
     const Enemy* distant = findEnemy(game, distantId);
-    check(!direct || direct->hp < direct->maxHp, "grenade impact damages direct target");
-    check(!nearby || nearby->hp < nearby->maxHp,
-          "grenade explosion damages a nearby target off the firing line");
+    check(direct && near(direct->maxHp - direct->hp, 32.4f),
+          "direct impact deals the full level-scaled damage once");
+    check(nearby && farther, "the enemies hit by splash damage survive");
+    const float nearbyDamage = nearby->maxHp - nearby->hp;
+    const float fartherDamage = farther->maxHp - farther->hp;
+    check(nearbyDamage > fartherDamage && fartherDamage > 0,
+          "grenade splash damage falls off with distance from the blast center");
     check(distant && near(distant->hp, distant->maxHp),
           "grenade explosion leaves distant target unharmed");
     check(!game.explosions.empty() && game.shots.empty(),
@@ -482,6 +488,30 @@ void grenadeTests() {
     pressAction(game, Action::Grenade);
     check(game.shots.empty() && near(game.energy, GrenadeCost - 1),
           "grenade cannot launch without sufficient energy");
+
+    game.start();
+    game.level = MaxLevel;
+    game.energy = GrenadeCost;
+    game.spawnEnemy(EnemyKind::Scout, game.player + Vec{0, -25});
+    game.spawnEnemy(EnemyKind::Scout, game.player + Vec{0, -25});
+    const int directScoutId = game.enemies.front().id;
+    const int splashScoutId = game.enemies.back().id;
+    pressAction(game, Action::Grenade);
+    check(!findEnemy(game, directScoutId), "a direct hit defeats the scout that stops the grenade");
+    const Enemy* scout = findEnemy(game, splashScoutId);
+    check(scout && near(scout->maxHp - scout->hp, 24.08f),
+          "a full-health scout survives max-level splash damage at the blast center");
+
+    game.start();
+    game.level = MaxLevel;
+    game.energy = GrenadeCost;
+    game.player.y = Top + 30;
+    game.spawnEnemy(EnemyKind::Scout, game.player + Vec{40, -10});
+    const int edgeScoutId = game.enemies.front().id;
+    pressAction(game, Action::Grenade);
+    const Enemy* edgeScout = findEnemy(game, edgeScoutId);
+    check(!game.explosions.empty() && edgeScout && edgeScout->hp < edgeScout->maxHp,
+          "a grenade that reaches the top edge deals splash damage without a direct hit");
 }
 
 void barrierTests() {
@@ -616,6 +646,28 @@ void progressionTests() {
           "retry restores original stats");
 }
 
+void enemyPersistenceTests() {
+    Game game;
+    game.start();
+    game.invulnerable = 20;
+    game.spawnEnemy(EnemyKind::Scout, {160, Top - 25});
+    game.spawnEnemy(EnemyKind::Heavy, {280, Top - 25});
+    game.spawnEnemy(EnemyKind::Rock, {400, Top - 25});
+    game.spawnEnemy(EnemyKind::Gabu, {520, Top - 25});
+
+    advance(game, 12.f);
+    check(game.enemies.size() == 4, "all regular enemy types survive past the former exit time");
+    for (const auto& enemy : game.enemies) {
+        check(enemy.p.y > Top && enemy.p.y < game.bottom(), "regular enemies stay in the arena");
+        check(enemy.nextShot > enemy.age, "regular enemies keep firing after the former exit time");
+    }
+
+    const Vec scoutPosition = game.enemies.front().p;
+    game.shots.push_back(incomingShot(scoutPosition, game.enemies.front().hp));
+    advance(game, Frame);
+    check(game.stats.kills == 1 && game.enemies.size() == 3, "regular enemies can still be defeated normally");
+}
+
 void stageTests() {
     Game game;
     game.start();
@@ -659,7 +711,6 @@ void stageTests() {
     check(game.bullets.empty(), "boss pauses fire while the player is in front");
 
     game.start();
-    game.clock = game.bossAt() + 5.f;
     game.bossSpawned = true;
     game.player = {Width - 85, Top + 45};
     game.spawnEnemy(EnemyKind::Boss, {Width / 2, Top + 135});
@@ -672,27 +723,37 @@ void stageTests() {
           "the boss's rear shot damages the player and interrupts the charge");
 
     game.start();
-    bool sawBoss = false;
+    game.invulnerable = 60;
+    advance(game, 2.f);
+    advance(game, 48.f);
+    check(game.wave == 1 && game.enemies.size() == 6 && !game.bossSpawned,
+          "the stage waits for the first wave to be defeated even after the former time limit");
 
-    // 自機を無敵にし、敵の出現から弾の衝突による撃破とクリアまでを通す。
-    for (int frame = 0; frame < 6000 && game.phase == Phase::Playing; ++frame) {
-        game.invulnerable = 1;
+    constexpr std::array ExpectedWaveSizes{6, 9, 12, 15};
+    for (int i = 0; i < static_cast<int>(ExpectedWaveSizes.size()); ++i) {
+        check(game.wave == i + 1 && game.enemies.size() == ExpectedWaveSizes[i] && !game.bossSpawned,
+              "each wave spawns its expected number of regular enemies before the boss");
+        check(std::none_of(game.enemies.begin(), game.enemies.end(),
+                           [](const Enemy& enemy) { return enemy.kind == EnemyKind::Boss; }),
+              "no boss appears during a regular wave");
+        const auto scouts = std::count_if(game.enemies.begin(), game.enemies.end(),
+                                          [](const Enemy& enemy) { return enemy.kind == EnemyKind::Scout; });
+        check(scouts > 0 && scouts < ExpectedWaveSizes[i], "every wave mixes scouts with other enemy types");
 
-        for (const auto& enemy : game.enemies) {
-            if (!enemy.alive)
-                continue;
-
-            game.shots.push_back(incomingShot(enemy.p, 2000));
-
-            if (enemy.kind == EnemyKind::Boss)
-                sawBoss = true;
-        }
-
+        for (const auto& enemy : game.enemies)
+            game.shots.push_back(incomingShot(enemy.p, enemy.hp));
+        advance(game, Frame);
+        check(game.enemies.empty(), "defeating a wave removes all its enemies");
+        game.shots.clear(); // 次のウェーブの出現数を、前の弾が当たる前に確認する。
         advance(game, Frame);
     }
 
-    check(sawBoss && game.phase == Phase::Clear,
-          "stage waves lead to a boss whose defeat clears the stage");
+    check(game.bossSpawned && game.enemies.size() == 1 && game.enemies.front().kind == EnemyKind::Boss,
+          "the boss appears on its own after the fourth wave");
+    const Enemy& boss = game.enemies.front();
+    game.shots.push_back(incomingShot(boss.p, boss.hp));
+    advance(game, 2.f);
+    check(game.phase == Phase::Clear, "defeating the boss clears the stage");
     check(game.stage == 1 && game.profile.stage == 2,
           "clear keeps the displayed stage and unlocks the next one");
 
@@ -700,7 +761,8 @@ void stageTests() {
     check(game.profile.stage == 2, "repeating clear does not advance twice");
 
     game.start();
-    check(game.stage == 2, "next launch loads the unlocked stage");
+    check(game.stage == 2 && game.wave == 0 && !game.bossSpawned,
+          "next launch loads the unlocked stage and resets wave progress");
 
     const Gimmick expected[] = {
         Gimmick::None, Gimmick::Gravity, Gimmick::Terrain, Gimmick::Meteors, Gimmick::Crossfire
@@ -711,14 +773,17 @@ void stageTests() {
         game.start();
         check(game.gimmick() == expected[i], "stage selects its corresponding gimmick");
         check(game.activeGimmick() == Gimmick::None,
-              "gimmick is inactive before its stage window");
+              "gimmick is inactive before its start time");
 
         game.clock = 20;
         check(game.activeGimmick() == expected[i],
-              "designated gimmick is active during its stage window");
-
-        game.clock = 44;
-        check(game.activeGimmick() == Gimmick::None, "gimmick ends before the boss");
+              "designated gimmick is active during regular waves");
+        game.wave = WavesPerStage;
+        game.clock = 60;
+        check(game.activeGimmick() == expected[i],
+              "gimmicks remain active in the last wave beyond the former cutoff time");
+        game.bossSpawned = true;
+        check(game.activeGimmick() == Gimmick::None, "gimmicks are inactive once the boss appears");
     }
 }
 
@@ -737,12 +802,12 @@ void wheelSelectionTests() {
 void gimmickTests() {
     Game game;
 
-    // 通常の横移動が止まる時間帯の敵を、ブラックホールを挟んで自機の反対側に置く。
+    // 登場から時間が経った敵を、ブラックホールを挟んで自機の反対側に置く。
     game.profile.stage = 2;
     game.start();
     game.clock = 12;
     game.spawnEnemy(EnemyKind::Scout, {Width / 2 + 180, 520});
-    game.enemies.front().age = 3;
+    game.enemies.front().age = 10;
     const float enemyDistance = length(game.enemies.front().p - game.hazardPosition());
     const float playerDistance = length(game.player - game.hazardPosition());
 
@@ -751,24 +816,31 @@ void gimmickTests() {
           length(game.enemies.front().p - game.hazardPosition()) < enemyDistance,
           "gravity moves both player and enemies toward the black hole");
 
-    // 岩の内側から開始し、衝突処理で自機が外側へ押し出されるかを見る。
+    // 巨大な岩に重なった自機は押し出され、敵は通常どおり移動する。
     game.profile.stage = 3;
     game.start();
     game.clock = 12;
-    game.player = game.hazardPosition() + Vec{TerrainRadius - 5, 0};
+    const Vec rockCenter = game.hazardPosition();
+    game.player = rockCenter + Vec{TerrainRadius - 5, 0};
+    const Vec scoutStart = rockCenter + Vec{-25, 0};
+    game.spawnEnemy(EnemyKind::Scout, scoutStart);
+    game.enemies.front().age = 2.f;
 
     advance(game, Frame);
     check(length(game.player - game.hazardPosition()) >= TerrainRadius,
           "terrain rock blocks passage");
+    const Vec scout = game.enemies.front().p;
+    check(near(scout.y, scoutStart.y) && length(scout - game.hazardPosition()) < TerrainRadius,
+          "regular enemies pass through the terrain rock without being displaced");
 
     game.profile.stage = 4;
     game.start();
-    game.clock = 12;
+    game.clock = 60;
 
     advance(game, Frame);
     check(game.bullets.size() == 1 && game.bullets.front().rock &&
           game.bullets.front().velocity.y > 0,
-          "meteor shower produces falling non-absorbable rocks");
+          "meteor shower still produces falling non-absorbable rocks after 60 seconds");
 
     // 第三勢力の近くに敵を置いて、発射だけでなく着弾まで確認する。
     game.profile.stage = 5;
@@ -799,6 +871,7 @@ int main() {
         barrierTests();
         skillTests();
         progressionTests();
+        enemyPersistenceTests();
         stageTests();
         wheelSelectionTests();
         gimmickTests();

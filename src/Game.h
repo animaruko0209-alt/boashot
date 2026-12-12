@@ -12,6 +12,8 @@ namespace boa {
 // 座標と半径はピクセル、時間とクールタイムは秒で扱う。
 constexpr int Width = 720, Height = 960, Top = 120, DefaultArenaHeight = 730;
 constexpr float Pi = 3.14159265f;
+inline constexpr std::array WaveEnemyCounts{6, 9, 12, 15};
+constexpr int WavesPerStage = static_cast<int>(WaveEnemyCounts.size());
 
 constexpr float AbsorbDuration = 3.f, CooldownRatio = .9f;
 constexpr float AbsorbHoldTime = .3f;
@@ -19,6 +21,7 @@ constexpr float NormalShotCost = 1.f, NormalShotDamage = 5.f;
 constexpr float NormalShotInterval = .4f;
 // チャージ・グレネード・バリアの消費量
 constexpr float MinCharge = 8.f, GrenadeCost = 50.f, BarrierRate = 14.f;
+constexpr float GrenadeBaseDamage = 30.f, GrenadeBlastBaseDamage = 14.f;
 constexpr float ExplosionRadius = 110.f, ExplosionDuration = .42f;
 constexpr float ParadeCost = 20.f, ParadeDuration = 6.f, TerrainRadius = 94.f;
 constexpr int MaxLevel = 10;
@@ -170,7 +173,7 @@ public:
     bool absorbing = false, charging = false, barrierActive = false,
         bossSpawned = false, skillUnlocked = false;
 
-    int wave = 0, nextId = 1, stage = 1, level = 1;
+    int wave = 0, nextId = 1, stage = 1, level = 1; // 0は第1ウェーブの出現前。
     float levelXp = 0, levelUpFlash = 0;
     Stats stats;
 
@@ -191,7 +194,6 @@ public:
     float range() const { return onParadeTime > 0 ? 420.f : 280.f; }
     float halfAngle() const { return onParadeTime > 0 ? .95f : .65f; }
 
-    float bossAt() const { return 47.f; }
     Gimmick gimmick() const;
     Gimmick activeGimmick() const;
     Vec hazardPosition() const;
@@ -233,7 +235,7 @@ private:
     void updateGimmick();
     void spawnWave();
 
-    void explode(Vec p, float damage);
+    void explode(Vec p, float directDamage, Enemy* directTarget);
     void damageEnemy(Enemy& enemy, float damage, int effect);
     void burst(Vec p, int kind, int count);
     void hurt(float damage);

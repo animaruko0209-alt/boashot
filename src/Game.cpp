@@ -8,6 +8,7 @@ constexpr float FirstWaveDelay = 1.5f;
 constexpr float ShipRadius = 9.f;
 constexpr float EnemyEntryDuration = 1.25f;
 constexpr Vec RicochetVelocity{96.f, 134.f};
+constexpr float RicochetApproachSpeedRatio = .55f;
 constexpr float RicochetSplitAngle = Pi / 7;
 
 float enemyRadius(EnemyKind kind) {
@@ -528,7 +529,7 @@ void Game::updateBullets(float dt) {
                 previous = bullet.p;
                 remaining -= timeToWall;
                 bullet.motion = BulletMotion::Reflected;
-                bullet.velocity.x = -bullet.velocity.x;
+                bullet.velocity = Vec{-bullet.velocity.x, bullet.velocity.y} * (1.f / RicochetApproachSpeedRatio);
                 burst(bullet.p, 1, 6);
 
                 if (splits) {
@@ -701,16 +702,19 @@ void Game::enemyFire(Enemy& enemy) {
     }
 
     const bool splits = enemy.kind == EnemyKind::SplittingRicochet;
-    if (!enemy.ricochetFired && (splits || enemy.kind == EnemyKind::Ricochet)) {
-        const float side = enemy.anchorX < Width / 2 ? -1.f : 1.f;
-        Bullet bullet;
-        bullet.p = enemy.p + Vec{side * 13.f, 16.f};
-        bullet.velocity = {side * RicochetVelocity.x, RicochetVelocity.y};
-        bullet.motion = splits ? BulletMotion::SplittingRicochet : BulletMotion::Ricochet;
-        bullet.energy = 6.f;
-        bullets.push_back(bullet);
-        enemy.ricochetFired = true;
-        return;
+    if (splits || enemy.kind == EnemyKind::Ricochet) {
+        const bool fireRicochet = enemy.nextShotIsRicochet;
+        enemy.nextShotIsRicochet = !fireRicochet;
+        if (fireRicochet) {
+            const float side = enemy.anchorX < Width / 2 ? -1.f : 1.f;
+            Bullet bullet;
+            bullet.p = enemy.p + Vec{side * 13.f, 16.f};
+            bullet.velocity = Vec{side * RicochetVelocity.x, RicochetVelocity.y} * RicochetApproachSpeedRatio;
+            bullet.motion = splits ? BulletMotion::SplittingRicochet : BulletMotion::Ricochet;
+            bullet.energy = 6.f;
+            bullets.push_back(bullet);
+            return;
+        }
     }
 
     bool heavy = enemy.kind == EnemyKind::Heavy;

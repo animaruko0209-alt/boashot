@@ -134,7 +134,7 @@ struct Enemy {
     EnemyKind kind = EnemyKind::Scout;
     Vec p;
     float hp = ScoutBaseHp, maxHp = ScoutBaseHp, age = 0, nextShot = 1.25f, anchorX = 0;
-    bool alive = true, ricochetFired = false;
+    bool alive = true, nextShotIsRicochet = true;
 
     bool absorbingShots() const;
     bool bossResting() const { return std::fmod(age, 7.5f) > 4.6f; }

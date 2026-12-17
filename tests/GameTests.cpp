@@ -686,10 +686,23 @@ void ricochetTests() {
         check(game.bullets.size() == 1 && game.bullets.front().motion == motion,
               "both ricochet enemies fire their special projectile first");
         const Bullet incoming = game.bullets.front();
-        game.enemyFire(game.enemies.front());
-        check(game.bullets.size() == 4 && game.bullets.back().motion == BulletMotion::Straight,
-              "later attacks use ordinary scout bullets");
-        game.bullets.resize(1);
+        for (int cycle = 0; cycle < 2; ++cycle) {
+            game.bullets.clear();
+            game.enemyFire(game.enemies.front());
+            check(game.bullets.size() == 3 && std::all_of(game.bullets.begin(), game.bullets.end(),
+                  [](const Bullet& b) { return b.motion == BulletMotion::Straight; }),
+                  "a ricochet volley is followed by three ordinary bullets");
+
+            game.bullets.clear();
+            game.enemyFire(game.enemies.front());
+            check(game.bullets.size() == 1 && game.bullets.front().motion == motion,
+                  "an ordinary volley is followed by another ricochet");
+        }
+
+        advance(game, 2.f);
+        check(game.bullets.size() == 1 && game.bullets.front().motion == motion,
+              "a ricochet from the outer column takes more than two seconds to reach the wall");
+        game.bullets.front() = incoming;
 
         auto& approaching = game.bullets.front();
         const float wall = splits ? Width - approaching.radius : approaching.radius;
@@ -699,9 +712,12 @@ void ricochetTests() {
 
         check(game.bullets.size() == (splits ? 2u : 1u), "one wall impact reflects or splits exactly once");
         const Bullet primary = game.bullets.front();
-        check(primary.motion == BulletMotion::Reflected && near(primary.velocity.x, -incoming.velocity.x) &&
-              near(primary.velocity.y, incoming.velocity.y) && near(primary.p.x, wall + primary.velocity.x * timeToWall),
-              "the primary reflection preserves its angle and uses the rest of the frame");
+        const Vec incomingDirection = unit(incoming.velocity);
+        const Vec reflectedDirection = unit(primary.velocity);
+        check(primary.motion == BulletMotion::Reflected && near(reflectedDirection.x, -incomingDirection.x) &&
+              near(reflectedDirection.y, incomingDirection.y) && near(primary.p.x, wall + primary.velocity.x * timeToWall),
+              "the primary reflection mirrors its angle and uses the rest of the frame");
+        check(near(primary.velocity.y, 134.f), "the primary reflection retains its original outgoing speed");
         if (splits) {
             const Bullet& fragment = game.bullets.back();
             check(fragment.motion == BulletMotion::Reflected && fragment.velocity.x < primary.velocity.x &&

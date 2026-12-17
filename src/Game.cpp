@@ -7,8 +7,9 @@ constexpr float HazardStart = 8.f;
 constexpr float FirstWaveDelay = 1.5f;
 constexpr float ShipRadius = 9.f;
 constexpr float EnemyEntryDuration = 1.25f;
-constexpr Vec RicochetVelocity{96.f, 134.f};
-constexpr float RicochetApproachSpeedRatio = .55f;
+constexpr float RicochetApproachSpeed = 120.f, RicochetReflectedSpeed = 195.f;
+constexpr float RicochetMinAngle = 48.f * Pi / 180.f, RicochetMaxAngle = 62.f * Pi / 180.f;
+constexpr float RicochetBottomMargin = 48.f;
 constexpr float RicochetSplitAngle = Pi / 7;
 
 float enemyRadius(EnemyKind kind) {
@@ -529,7 +530,7 @@ void Game::updateBullets(float dt) {
                 previous = bullet.p;
                 remaining -= timeToWall;
                 bullet.motion = BulletMotion::Reflected;
-                bullet.velocity = Vec{-bullet.velocity.x, bullet.velocity.y} * (1.f / RicochetApproachSpeedRatio);
+                bullet.velocity = unit({-bullet.velocity.x, bullet.velocity.y}) * RicochetReflectedSpeed;
                 burst(bullet.p, 1, 6);
 
                 if (splits) {
@@ -709,7 +710,13 @@ void Game::enemyFire(Enemy& enemy) {
             const float side = enemy.anchorX < Width / 2 ? -1.f : 1.f;
             Bullet bullet;
             bullet.p = enemy.p + Vec{side * 13.f, 16.f};
-            bullet.velocity = Vec{side * RicochetVelocity.x, RicochetVelocity.y} * RicochetApproachSpeedRatio;
+            const float wallX = side < 0 ? bullet.radius : Width - bullet.radius;
+            // 敵が中央寄りでも、画面下へ抜ける前に壁で反射させる。
+            const float availableDrop = std::max(0.f, bottom() - bullet.p.y - RicochetBottomMargin);
+            const float maxAngle = std::min(RicochetMaxAngle, std::atan2(availableDrop, std::abs(wallX - bullet.p.x)));
+            const float minAngle = std::min(RicochetMinAngle, maxAngle);
+            const float angle = minAngle + (maxAngle - minAngle) * random();
+            bullet.velocity = Vec{side * std::cos(angle), std::sin(angle)} * RicochetApproachSpeed;
             bullet.motion = splits ? BulletMotion::SplittingRicochet : BulletMotion::Ricochet;
             bullet.energy = 6.f;
             bullets.push_back(bullet);

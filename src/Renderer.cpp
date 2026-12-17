@@ -19,6 +19,7 @@ const unsigned Ink = GetColor(7, 13, 27), White = WhiteRgb.color();
 const unsigned Cyan = CyanRgb.color(), Gold = GoldRgb.color();
 const unsigned Red = RedRgb.color(), Muted = GetColor(120, 148, 169);
 const unsigned Violet = VioletRgb.color(), Green = GetColor(132, 233, 169);
+const unsigned Ricochet = GetColor(255, 209, 92), SplittingRicochet = GetColor(255, 130, 214);
 const unsigned Track = TrackRgb.color(), Rule = GetColor(39, 62, 78);
 const unsigned Panel = GetColor(13, 22, 38);
 const unsigned PlayerHp = GetColor(131, 223, 131), Energy = GetColor(91, 168, 255);
@@ -279,12 +280,21 @@ void drawBullet(const Bullet& bullet, float absorbTime) {
             circle(p, radius, color);
     };
 
-    const unsigned color = bullet.crossfire ? Green : Cyan;
+    const bool splits = bullet.motion == BulletMotion::SplittingRicochet;
+    const unsigned color = bullet.crossfire ? Green : splits ? SplittingRicochet
+        : bullet.motion == BulletMotion::Straight ? Cyan : Ricochet;
     SetDrawBlendMode(DX_BLENDMODE_ADD, 65);
     drawLayer(r + 5, color);
     SetDrawBlendMode(DX_BLENDMODE_NOBLEND, 0);
     drawLayer(r, color);
-    drawLayer(std::max(1.f, r * .4f), White);
+    if (splits) {
+        const float offset = r * .43f * scale;
+        const float coreRadius = std::max(.6f, r * .28f * scale);
+        DrawCircleAA(p.x - offset, p.y, coreRadius, 12, White);
+        DrawCircleAA(p.x + offset, p.y, coreRadius, 12, White);
+    } else {
+        drawLayer(std::max(1.f, r * .4f), White);
+    }
 }
 
 void veil(const Game& g) {
@@ -353,7 +363,10 @@ void Renderer::playerSprite(Vec p, float time, bool absorbing, float scale) cons
 }
 
 void Renderer::enemySprite(const Enemy& e, const Game& g) const {
-    unsigned color = e.kind == EnemyKind::Rock ? Red
+    const bool splits = e.kind == EnemyKind::SplittingRicochet;
+    const bool ricochets = splits || e.kind == EnemyKind::Ricochet;
+    const unsigned color = ricochets ? (splits ? SplittingRicochet : Ricochet)
+        : e.kind == EnemyKind::Rock ? Red
         : e.kind == EnemyKind::Heavy ? Gold
         : GetColor(159, 148, 236);
 
@@ -389,6 +402,18 @@ void Renderer::enemySprite(const Enemy& e, const Game& g) const {
             SetDrawBlendMode(DX_BLENDMODE_NOBLEND, 0);
             circle(p, 44, Violet, false);
             circle(p, 36 + std::sin(g.clock * 22.f) * 4.f, Violet, false);
+        }
+    } else if (ricochets) {
+        const float side = e.anchorX < Width / 2 ? -1.f : 1.f;
+        const Vec turret = p + Vec{side * 13, 16};
+        triangle(p + Vec{-25, -17}, p + Vec{25, -17}, p + Vec{0, 24}, color);
+        triangle(p + Vec{-16, -10}, p + Vec{16, -10}, p + Vec{0, 16}, Ink);
+        line(p.x, p.y, turret.x, turret.y, color, 6);
+        if (splits) {
+            circle(p + Vec{-6, -8}, 3, White);
+            circle(p + Vec{6, -8}, 3, White);
+        } else {
+            circle(p + Vec{0, -8}, 4, White);
         }
     } else if (e.kind == EnemyKind::Scout) {
         drawJet(p, enemyJet, .036f);

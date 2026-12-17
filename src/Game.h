@@ -73,6 +73,8 @@ enum class EnemyKind {
     Heavy,
     Rock,
     Gabu,
+    Ricochet,
+    SplittingRicochet,
     Boss
 };
 
@@ -101,8 +103,16 @@ struct Input {
     bool actionPress = false, actionRelease = false, skillPress = false;
 };
 
+enum class BulletMotion {
+    Straight,
+    Ricochet,
+    SplittingRicochet,
+    Reflected
+};
+
 struct Bullet {
     Vec p, velocity;
+    BulletMotion motion = BulletMotion::Straight;
     bool rock = false, alive = true, crossfire = false;
     // 吸収量
     float energy = 1.5f, damage = 14, radius = 7;
@@ -124,7 +134,7 @@ struct Enemy {
     EnemyKind kind = EnemyKind::Scout;
     Vec p;
     float hp = ScoutBaseHp, maxHp = ScoutBaseHp, age = 0, nextShot = 1.25f, anchorX = 0;
-    bool alive = true;
+    bool alive = true, ricochetFired = false;
 
     bool absorbingShots() const;
     bool bossResting() const { return std::fmod(age, 7.5f) > 4.6f; }
@@ -231,6 +241,7 @@ private:
     void launchCharge();
     void launchGrenade();
     void updateBullets(float dt);
+    void resolveBulletContact(Bullet& bullet, Vec previous, float dt);
     void updateWeapons(float dt, const Input& input);
     void updateEnemies(float dt);
     void updateWrecks(float dt);

@@ -668,6 +668,80 @@ void enemyPersistenceTests() {
     check(game.stats.kills == 1 && game.enemies.size() == 3, "regular enemies can still be defeated normally");
 }
 
+void ricochetTests() {
+    Game game;
+    const auto fire = [&](EnemyKind kind, float x) {
+        game.start();
+        game.bossSpawned = true;
+        game.spawnEnemy(kind, {x, 300});
+        auto& enemy = game.enemies.front();
+        enemy.nextShot = 10;
+        game.enemyFire(enemy);
+    };
+
+    for (auto kind : {EnemyKind::Ricochet, EnemyKind::SplittingRicochet}) {
+        const bool splits = kind == EnemyKind::SplittingRicochet;
+        fire(kind, splits ? 580.f : 140.f);
+        const auto motion = splits ? BulletMotion::SplittingRicochet : BulletMotion::Ricochet;
+        check(game.bullets.size() == 1 && game.bullets.front().motion == motion,
+              "both ricochet enemies fire their special projectile first");
+        const Bullet incoming = game.bullets.front();
+        game.enemyFire(game.enemies.front());
+        check(game.bullets.size() == 4 && game.bullets.back().motion == BulletMotion::Straight,
+              "later attacks use ordinary scout bullets");
+        game.bullets.resize(1);
+
+        auto& approaching = game.bullets.front();
+        const float wall = splits ? Width - approaching.radius : approaching.radius;
+        const float timeToWall = Frame * .5f;
+        approaching.p.x = wall - approaching.velocity.x * timeToWall;
+        advance(game, Frame);
+
+        check(game.bullets.size() == (splits ? 2u : 1u), "one wall impact reflects or splits exactly once");
+        const Bullet primary = game.bullets.front();
+        check(primary.motion == BulletMotion::Reflected && near(primary.velocity.x, -incoming.velocity.x) &&
+              near(primary.velocity.y, incoming.velocity.y) && near(primary.p.x, wall + primary.velocity.x * timeToWall),
+              "the primary reflection preserves its angle and uses the rest of the frame");
+        if (splits) {
+            const Bullet& fragment = game.bullets.back();
+            check(fragment.motion == BulletMotion::Reflected && fragment.velocity.x < primary.velocity.x &&
+                  fragment.velocity.y > 0 && fragment.velocity.y < primary.velocity.y &&
+                  near(length(fragment.velocity), length(primary.velocity)),
+                  "the extra fragment takes a shallower path into the arena at the same speed");
+            check(near(primary.energy + fragment.energy, incoming.energy),
+                  "splitting preserves the total absorbable energy");
+        }
+
+        game.bullets.resize(1);
+        game.bullets.front().p.x = splits ? primary.radius : Width - primary.radius;
+        advance(game, Frame);
+        check(game.bullets.size() == 1 && near(game.bullets.front().velocity.x, primary.velocity.x),
+              "a reflected projectile continues out through the opposite wall");
+    }
+
+    fire(EnemyKind::SplittingRicochet, 140);
+    game.player = {110, 540};
+    pressAbsorb(game);
+    advance(game, AbsorbHoldTime + Frame);
+    check(game.bullets.empty() && game.stats.absorbed == 1 && near(game.stats.energyGained, 6),
+          "absorbing the parent collects its energy before any split");
+
+    fire(EnemyKind::SplittingRicochet, 140);
+    game.bullets.front().p.x = game.bullets.front().radius + 1.f;
+    game.player = {75, 540};
+    pressAbsorb(game);
+    advance(game, AbsorbHoldTime + 2 * Frame);
+    check(game.bullets.empty() && game.stats.absorbed == 2 && near(game.stats.energyGained, 6),
+          "both fragments are independently absorbable after the split");
+
+    fire(EnemyKind::SplittingRicochet, 140);
+    game.bullets.front().p.x = game.bullets.front().radius + 1.f;
+    game.player = {32, 356};
+    pressAction(game, Action::Barrier);
+    check(game.bullets.empty() && near(game.hp, game.maxHp()),
+          "the barrier intercepts the parent before it splits");
+}
+
 void stageTests() {
     Game game;
     game.start();
@@ -739,6 +813,12 @@ void stageTests() {
         const auto scouts = std::count_if(game.enemies.begin(), game.enemies.end(),
                                           [](const Enemy& enemy) { return enemy.kind == EnemyKind::Scout; });
         check(scouts > 0 && scouts < ExpectedWaveSizes[i], "every wave mixes scouts with other enemy types");
+        const auto ricochets = std::count_if(game.enemies.begin(), game.enemies.end(),
+            [](const Enemy& enemy) { return enemy.kind == EnemyKind::Ricochet; });
+        const auto splittingRicochets = std::count_if(game.enemies.begin(), game.enemies.end(),
+            [](const Enemy& enemy) { return enemy.kind == EnemyKind::SplittingRicochet; });
+        check(ricochets == (game.wave == 2) && splittingRicochets == (game.wave == 3),
+              "waves two and three each introduce one matching ricochet enemy");
 
         for (const auto& enemy : game.enemies)
             game.shots.push_back(incomingShot(enemy.p, enemy.hp));
@@ -872,6 +952,7 @@ int main() {
         skillTests();
         progressionTests();
         enemyPersistenceTests();
+        ricochetTests();
         stageTests();
         wheelSelectionTests();
         gimmickTests();

@@ -7,6 +7,8 @@ constexpr float HazardStart = 8.f;
 constexpr float FirstWaveDelay = 1.5f;
 constexpr float ShipRadius = 9.f;
 constexpr float EnemyEntryDuration = 1.25f;
+constexpr Vec RicochetVelocity{96.f, 134.f};
+constexpr float RicochetSplitAngle = Pi / 7;
 
 float enemyRadius(EnemyKind kind) {
     switch (kind) {
@@ -507,49 +509,89 @@ void Game::explode(Vec p, float directDamage, Enemy* directTarget) {
 }
 
 void Game::updateBullets(float dt) {
+    std::vector<Bullet> fragments;
     for (auto& bullet : bullets) {
         if (!bullet.alive) continue;
 
         Vec previous = bullet.p;
-        bullet.p = bullet.p + bullet.velocity * dt;
+        float remaining = dt;
+        const bool splits = bullet.motion == BulletMotion::SplittingRicochet;
+        if (splits || bullet.motion == BulletMotion::Ricochet) {
+            const float wallX = bullet.velocity.x < 0 ? bullet.radius : Width - bullet.radius;
+            const float timeToWall = std::max(0.f, (wallX - bullet.p.x) / bullet.velocity.x);
+            if (timeToWall <= dt) {
+                // 反射前後を別々に判定し、壁に当たる前の吸収やバリアを優先する。
+                bullet.p = {wallX, bullet.p.y + bullet.velocity.y * timeToWall};
+                resolveBulletContact(bullet, previous, dt);
+                if (!bullet.alive) continue;
 
-        // 吸収とバリアを先に判定し、残った弾だけを機体への接触判定へ回す。
-        if (absorbing && !bullet.rock && readyToAbsorb(bullet.p, bullet.enteredConeAt, dt)) {
-            gainEnergy(bullet.energy);
-            bullet.alive = false;
-            ++stats.absorbed;
-            burst(bullet.p, 0, 5);
-            continue;
-        }
+                previous = bullet.p;
+                remaining -= timeToWall;
+                bullet.motion = BulletMotion::Reflected;
+                bullet.velocity.x = -bullet.velocity.x;
+                burst(bullet.p, 1, 6);
 
-        if (barrierActive && passesWithin(previous, bullet.p, player, 54 + bullet.radius)) {
-            bullet.alive = false;
-            burst(bullet.p, 3, 6);
-            continue;
-        }
+                if (splits) {
+                    bullet.radius = 6.f;
+                    bullet.damage = 10.f;
+                    bullet.energy *= .5f;
+                    bullet.enteredConeAt.reset();
 
-        if (passesWithin(previous, bullet.p, player, ShipRadius + bullet.radius)) {
-            hurt(bullet.damage);
-            bullet.alive = false;
-            continue;
-        }
-
-        if (bullet.crossfire) {
-            for (auto& enemy : enemies) {
-                if (!enemy.alive ||
-                    !passesWithin(previous, bullet.p, enemy.p, enemyRadius(enemy.kind) + bullet.radius))
-                    continue;
-
-                damageEnemy(enemy, 18, 2);
-                bullet.alive = false;
-                break;
+                    Bullet fragment = bullet;
+                    const float speed = length(bullet.velocity);
+                    const float angle = std::atan2(bullet.velocity.y, std::abs(bullet.velocity.x)) - RicochetSplitAngle;
+                    fragment.velocity = {std::copysign(std::cos(angle) * speed, bullet.velocity.x),
+                                         std::sin(angle) * speed};
+                    fragment.p = fragment.p + fragment.velocity * remaining;
+                    resolveBulletContact(fragment, previous, dt);
+                    if (fragment.alive) fragments.push_back(fragment);
+                }
             }
         }
 
-        if (bullet.p.x < -70 || bullet.p.x > Width + 180 ||
-            bullet.p.y < Top - 100 || bullet.p.y > bottom() + 100) {
+        bullet.p = previous + bullet.velocity * remaining;
+        resolveBulletContact(bullet, previous, dt);
+    }
+    bullets.insert(bullets.end(), fragments.begin(), fragments.end());
+}
+
+void Game::resolveBulletContact(Bullet& bullet, Vec previous, float dt) {
+    // 吸収とバリアを先に判定し、残った弾だけを機体への接触判定へ回す。
+    if (absorbing && !bullet.rock && readyToAbsorb(bullet.p, bullet.enteredConeAt, dt)) {
+        gainEnergy(bullet.energy);
+        bullet.alive = false;
+        ++stats.absorbed;
+        burst(bullet.p, 0, 5);
+        return;
+    }
+
+    if (barrierActive && passesWithin(previous, bullet.p, player, 54 + bullet.radius)) {
+        bullet.alive = false;
+        burst(bullet.p, 3, 6);
+        return;
+    }
+
+    if (passesWithin(previous, bullet.p, player, ShipRadius + bullet.radius)) {
+        hurt(bullet.damage);
+        bullet.alive = false;
+        return;
+    }
+
+    if (bullet.crossfire) {
+        for (auto& enemy : enemies) {
+            if (!enemy.alive ||
+                !passesWithin(previous, bullet.p, enemy.p, enemyRadius(enemy.kind) + bullet.radius))
+                continue;
+
+            damageEnemy(enemy, 18, 2);
             bullet.alive = false;
+            return;
         }
+    }
+
+    if (bullet.p.x < -70 || bullet.p.x > Width + 180 ||
+        bullet.p.y < Top - 100 || bullet.p.y > bottom() + 100) {
+        bullet.alive = false;
     }
 }
 
@@ -601,14 +643,15 @@ void Game::spawnWave() {
     ++wave;
     constexpr int Rows = 3;
     constexpr std::array FrontCenterEnemies{EnemyKind::Heavy, EnemyKind::Gabu, EnemyKind::Heavy, EnemyKind::Gabu};
+    constexpr std::array FrontLeftEnemies{EnemyKind::Scout, EnemyKind::Ricochet, EnemyKind::SplittingRicochet, EnemyKind::Rock};
     const int columns = WaveEnemyCounts[wave - 1] / Rows;
     const float columnSpacing = static_cast<float>(Width) / (columns + 1);
     for (int row = 0; row < Rows; ++row) {
         for (int column = 0; column < columns; ++column) {
             EnemyKind kind = EnemyKind::Scout;
             if (row == 0) {
+                if (column == 0) kind = FrontLeftEnemies[wave - 1];
                 if (column == columns / 2) kind = FrontCenterEnemies[wave - 1];
-                if (wave == 4 && column == 0) kind = EnemyKind::Rock;
             }
             spawnEnemy(kind, {columnSpacing * (column + 1), Top - 34.f - row * 60.f});
             enemies.back().nextShot += row * .28f + column * .12f;
@@ -654,6 +697,19 @@ void Game::enemyFire(Enemy& enemy) {
             bullets.push_back(rock);
         }
 
+        return;
+    }
+
+    const bool splits = enemy.kind == EnemyKind::SplittingRicochet;
+    if (!enemy.ricochetFired && (splits || enemy.kind == EnemyKind::Ricochet)) {
+        const float side = enemy.anchorX < Width / 2 ? -1.f : 1.f;
+        Bullet bullet;
+        bullet.p = enemy.p + Vec{side * 13.f, 16.f};
+        bullet.velocity = {side * RicochetVelocity.x, RicochetVelocity.y};
+        bullet.motion = splits ? BulletMotion::SplittingRicochet : BulletMotion::Ricochet;
+        bullet.energy = 6.f;
+        bullets.push_back(bullet);
+        enemy.ricochetFired = true;
         return;
     }
 

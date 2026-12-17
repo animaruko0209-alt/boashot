@@ -660,6 +660,10 @@ void Game::spawnWave() {
             if (row == 0) {
                 if (column == 0) kind = FrontLeftEnemies[wave - 1];
                 if (column == columns / 2) kind = FrontCenterEnemies[wave - 1];
+                if (wave == 4) {
+                    if (column == 1) kind = EnemyKind::Ricochet;
+                    if (column == columns - 2) kind = EnemyKind::SplittingRicochet;
+                }
             }
             spawnEnemy(kind, {columnSpacing * (column + 1), Top - 34.f - row * 60.f});
             enemies.back().nextShot += row * .28f + column * .12f;

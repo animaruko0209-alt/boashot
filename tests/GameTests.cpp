@@ -884,8 +884,10 @@ void stageTests() {
             [](const Enemy& enemy) { return enemy.kind == EnemyKind::Ricochet; });
         const auto splittingRicochets = std::count_if(game.enemies.begin(), game.enemies.end(),
             [](const Enemy& enemy) { return enemy.kind == EnemyKind::SplittingRicochet; });
-        check(ricochets == (game.wave == 2) && splittingRicochets == (game.wave == 3),
-              "waves two and three each introduce one matching ricochet enemy");
+        check(ricochets == (game.wave == 2 || game.wave == 4),
+              "waves two and four each spawn one regular ricochet enemy");
+        check(splittingRicochets == (game.wave == 3 || game.wave == 4),
+              "waves three and four each spawn one splitting ricochet enemy");
 
         for (const auto& enemy : game.enemies)
             game.shots.push_back(incomingShot(enemy.p, enemy.hp));

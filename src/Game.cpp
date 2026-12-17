@@ -8,7 +8,7 @@ constexpr float FirstWaveDelay = 1.5f;
 constexpr float ShipRadius = 9.f;
 constexpr float EnemyEntryDuration = 1.25f;
 constexpr float RicochetApproachSpeed = 120.f, RicochetReflectedSpeed = 195.f;
-constexpr float RicochetMinAngle = 48.f * Pi / 180.f, RicochetMaxAngle = 62.f * Pi / 180.f;
+constexpr float RicochetAngleSpread = 14.f * Pi / 180.f, RicochetMaxAngle = 62.f * Pi / 180.f;
 constexpr float RicochetBottomMargin = 48.f;
 constexpr float RicochetSplitAngle = Pi / 7;
 
@@ -541,7 +541,8 @@ void Game::updateBullets(float dt) {
 
                     Bullet fragment = bullet;
                     const float speed = length(bullet.velocity);
-                    const float angle = std::atan2(bullet.velocity.y, std::abs(bullet.velocity.x)) - RicochetSplitAngle;
+                    const float reflectedAngle = std::atan2(bullet.velocity.y, std::abs(bullet.velocity.x));
+                    const float angle = reflectedAngle - std::min(RicochetSplitAngle, reflectedAngle * .55f);
                     fragment.velocity = {std::copysign(std::cos(angle) * speed, bullet.velocity.x),
                                          std::sin(angle) * speed};
                     fragment.p = fragment.p + fragment.velocity * remaining;
@@ -617,6 +618,7 @@ void Game::spawnEnemy(EnemyKind kind, Vec position) {
     enemy.kind = kind;
     enemy.p = position;
     enemy.anchorX = position.x;
+    enemy.nextRicochetToRight = kind == EnemyKind::SplittingRicochet;
 
     switch (kind) {
     case EnemyKind::Boss:
@@ -707,19 +709,20 @@ void Game::enemyFire(Enemy& enemy) {
         const bool fireRicochet = enemy.nextShotIsRicochet;
         enemy.nextShotIsRicochet = !fireRicochet;
         if (fireRicochet) {
-            const float side = enemy.anchorX < Width / 2 ? -1.f : 1.f;
             Bullet bullet;
-            bullet.p = enemy.p + Vec{side * 13.f, 16.f};
+            bullet.p = enemy.nextRicochetMuzzle();
+            const float side = enemy.nextRicochetToRight ? 1.f : -1.f;
             const float wallX = side < 0 ? bullet.radius : Width - bullet.radius;
-            // 敵が中央寄りでも、画面下へ抜ける前に壁で反射させる。
+            // 遠い壁を狙うときは角度の範囲全体を浅くし、画面内で反射させる。
             const float availableDrop = std::max(0.f, bottom() - bullet.p.y - RicochetBottomMargin);
             const float maxAngle = std::min(RicochetMaxAngle, std::atan2(availableDrop, std::abs(wallX - bullet.p.x)));
-            const float minAngle = std::min(RicochetMinAngle, maxAngle);
+            const float minAngle = std::max(0.f, maxAngle - RicochetAngleSpread);
             const float angle = minAngle + (maxAngle - minAngle) * random();
             bullet.velocity = Vec{side * std::cos(angle), std::sin(angle)} * RicochetApproachSpeed;
             bullet.motion = splits ? BulletMotion::SplittingRicochet : BulletMotion::Ricochet;
             bullet.energy = 6.f;
             bullets.push_back(bullet);
+            enemy.nextRicochetToRight = !enemy.nextRicochetToRight;
             return;
         }
     }

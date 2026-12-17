@@ -670,41 +670,63 @@ void enemyPersistenceTests() {
 
 void ricochetTests() {
     Game game;
-    const auto fire = [&](EnemyKind kind, float x, float y = 300.f) {
+    const auto spawn = [&](EnemyKind kind, float x, float y = 300.f) -> Enemy& {
         game.start();
         game.bossSpawned = true;
         game.spawnEnemy(kind, {x, y});
         auto& enemy = game.enemies.front();
         enemy.nextShot = 10;
+        return enemy;
+    };
+    const auto fireLeftSplit = [&] {
+        auto& enemy = spawn(EnemyKind::SplittingRicochet, 140);
+        enemy.nextRicochetToRight = false;
         game.enemyFire(enemy);
+    };
+    const auto launchAngle = [](const Bullet& b) {
+        return std::atan2(b.velocity.y, std::abs(b.velocity.x));
+    };
+    const auto checkApproach = [&](const Bullet& b, bool right) {
+        check((right ? b.velocity.x > 0 : b.velocity.x < 0) && b.velocity.y > 0 && near(length(b.velocity), 120.f),
+              "ricochets fire toward the expected wall at the configured speed");
+        const float wall = right ? Width - b.radius : b.radius;
+        const float wallTime = (wall - b.p.x) / b.velocity.x;
+        check(wallTime > 0 && b.p.y + b.velocity.y * wallTime <= game.bottom() - 47.99f,
+              "ricochets aimed at either wall reflect inside the play area");
     };
 
     for (auto kind : {EnemyKind::Ricochet, EnemyKind::SplittingRicochet}) {
         const bool splits = kind == EnemyKind::SplittingRicochet;
-        fire(kind, splits ? 580.f : 140.f);
+        auto& enemy = spawn(kind, 140);
+        game.enemyFire(enemy);
         const auto motion = splits ? BulletMotion::SplittingRicochet : BulletMotion::Ricochet;
         check(game.bullets.size() == 1 && game.bullets.front().motion == motion,
               "both ricochet enemies fire their special projectile first");
         const Bullet incoming = game.bullets.front();
-        bool angleChanged = false;
-        for (int cycle = 0; cycle < 2; ++cycle) {
+        checkApproach(incoming, splits);
+        float firstOppositeAngle = 0;
+        for (int cycle = 0; cycle < 3; ++cycle) {
             game.bullets.clear();
-            game.enemyFire(game.enemies.front());
+            game.enemyFire(enemy);
             check(game.bullets.size() == 3 && std::all_of(game.bullets.begin(), game.bullets.end(),
                   [](const Bullet& b) { return b.motion == BulletMotion::Straight; }),
                   "a ricochet volley is followed by three ordinary bullets");
 
             game.bullets.clear();
-            game.enemyFire(game.enemies.front());
+            game.enemyFire(enemy);
             check(game.bullets.size() == 1 && game.bullets.front().motion == motion,
                   "an ordinary volley is followed by another ricochet");
-            const Vec velocity = game.bullets.front().velocity;
-            const float angle = std::atan2(velocity.y, std::abs(velocity.x)) * 180.f / Pi;
-            check((splits ? velocity.x > 0 : velocity.x < 0) && angle >= 47.99f && angle <= 62.01f &&
-                  near(length(velocity), 120.f), "ricochets approach their wall within the faster angle range");
-            angleChanged |= !near(velocity.x, incoming.velocity.x);
+            const bool opposite = cycle % 2 == 0;
+            const Bullet& shot = game.bullets.front();
+            checkApproach(shot, splits != opposite);
+            const float angle = launchAngle(shot);
+            if (cycle == 0) {
+                firstOppositeAngle = angle;
+            } else {
+                check(!near(angle, opposite ? firstOppositeAngle : launchAngle(incoming)),
+                      "repeated volleys to either wall choose different launch angles");
+            }
         }
-        check(angleChanged, "separate ricochet volleys can choose different launch angles");
         game.bullets.front() = incoming;
 
         auto& approaching = game.bullets.front();
@@ -738,20 +760,17 @@ void ricochetTests() {
               "a reflected projectile continues out through the opposite wall");
     }
 
-    fire(EnemyKind::SplittingRicochet, Width / 2 - 1.f, 380.f);
-    const Bullet centered = game.bullets.front();
-    const float wallTime = (centered.radius - centered.p.x) / centered.velocity.x;
-    check(wallTime > 0 && centered.p.y + centered.velocity.y * wallTime <= game.bottom() - 47.99f,
-          "a ricochet fired near the center still hits the wall before the bottom of the arena");
+    game.enemyFire(spawn(EnemyKind::SplittingRicochet, Width / 2 - 1.f, 380.f));
+    checkApproach(game.bullets.front(), true);
 
-    fire(EnemyKind::SplittingRicochet, 140);
+    fireLeftSplit();
     game.player = {110, 540};
     pressAbsorb(game);
     advance(game, AbsorbHoldTime + Frame);
     check(game.bullets.empty() && game.stats.absorbed == 1 && near(game.stats.energyGained, 6),
           "absorbing the parent collects its energy before any split");
 
-    fire(EnemyKind::SplittingRicochet, 140);
+    fireLeftSplit();
     game.bullets.front().p.x = game.bullets.front().radius + 1.f;
     game.player = {75, 540};
     pressAbsorb(game);
@@ -759,7 +778,7 @@ void ricochetTests() {
     check(game.bullets.empty() && game.stats.absorbed == 2 && near(game.stats.energyGained, 6),
           "both fragments are independently absorbable after the split");
 
-    fire(EnemyKind::SplittingRicochet, 140);
+    fireLeftSplit();
     game.bullets.front().p.x = game.bullets.front().radius + 1.f;
     game.player = {32, 356};
     pressAction(game, Action::Barrier);

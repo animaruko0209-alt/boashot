@@ -134,9 +134,10 @@ struct Enemy {
     EnemyKind kind = EnemyKind::Scout;
     Vec p;
     float hp = ScoutBaseHp, maxHp = ScoutBaseHp, age = 0, nextShot = 1.25f, anchorX = 0;
-    bool alive = true, nextShotIsRicochet = true;
+    bool alive = true, nextShotIsRicochet = true, nextRicochetToRight = false;
 
     bool absorbingShots() const;
+    Vec nextRicochetMuzzle() const { return p + Vec{nextRicochetToRight ? 13.f : -13.f, 16.f}; }
     bool bossResting() const { return std::fmod(age, 7.5f) > 4.6f; }
     bool targetBehind(Vec target) const { return target.y < p.y; }
     Vec rearMuzzle() const { return p + Vec{0, -32}; }

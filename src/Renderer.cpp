@@ -404,11 +404,10 @@ void Renderer::enemySprite(const Enemy& e, const Game& g) const {
             circle(p, 36 + std::sin(g.clock * 22.f) * 4.f, Violet, false);
         }
     } else if (ricochets) {
-        const float side = e.anchorX < Width / 2 ? -1.f : 1.f;
-        const Vec turret = p + Vec{side * 13, 16};
         triangle(p + Vec{-25, -17}, p + Vec{25, -17}, p + Vec{0, 24}, color);
         triangle(p + Vec{-16, -10}, p + Vec{16, -10}, p + Vec{0, 16}, Ink);
-        line(p.x, p.y, turret.x, turret.y, color, 6);
+        line(p.x, p.y, p.x - 13, p.y + 16, color, 6);
+        line(p.x, p.y, p.x + 13, p.y + 16, color, 6);
         if (splits) {
             circle(p + Vec{-6, -8}, 3, White);
             circle(p + Vec{6, -8}, 3, White);
@@ -424,7 +423,8 @@ void Renderer::enemySprite(const Enemy& e, const Game& g) const {
         circle(p, 5, color);
     }
     if (e.nextShot - e.age > 0 && e.nextShot - e.age < .45f) {
-        circle(p + Vec{0, 23}, 13 + std::sin(g.clock * 25) * 3, White, false);
+        const Vec muzzle = ricochets && e.nextShotIsRicochet ? e.nextRicochetMuzzle() : p + Vec{0, 23};
+        circle(muzzle, 13 + std::sin(g.clock * 25) * 3, White, false);
     }
     if (e.hp < e.maxHp) {
         int x = static_cast<int>(p.x - 24), y = static_cast<int>(p.y - 38);

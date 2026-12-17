@@ -687,12 +687,12 @@ void ricochetTests() {
         return std::atan2(b.velocity.y, std::abs(b.velocity.x));
     };
     const auto checkApproach = [&](const Bullet& b, bool right) {
-        check((right ? b.velocity.x > 0 : b.velocity.x < 0) && b.velocity.y > 0 && near(length(b.velocity), 120.f),
+        check((right ? b.velocity.x > 0 : b.velocity.x < 0) && b.velocity.y > 0 && near(length(b.velocity), 195.f),
               "ricochets fire toward the expected wall at the configured speed");
         const float wall = right ? Width - b.radius : b.radius;
-        const float wallTime = (wall - b.p.x) / b.velocity.x;
-        check(wallTime > 0 && b.p.y + b.velocity.y * wallTime <= game.bottom() - 47.99f,
-              "ricochets aimed at either wall reflect inside the play area");
+        const float twoWallTravel = std::abs(wall - b.p.x) + Width;
+        check(b.p.y + twoWallTravel * b.velocity.y / std::abs(b.velocity.x) <= game.bottom() - 47.99f,
+              "ricochets fired in either direction can reach both walls within the play area");
     };
 
     for (auto kind : {EnemyKind::Ricochet, EnemyKind::SplittingRicochet}) {
@@ -739,13 +739,14 @@ void ricochetTests() {
         const Bullet primary = game.bullets.front();
         const Vec incomingDirection = unit(incoming.velocity);
         const Vec reflectedDirection = unit(primary.velocity);
-        check(primary.motion == BulletMotion::Reflected && near(reflectedDirection.x, -incomingDirection.x) &&
+        check(primary.motion == BulletMotion::Ricochet && near(reflectedDirection.x, -incomingDirection.x) &&
               near(reflectedDirection.y, incomingDirection.y) && near(primary.p.x, wall + primary.velocity.x * timeToWall),
               "the primary reflection mirrors its angle and uses the rest of the frame");
-        check(near(length(primary.velocity), 195.f), "the primary reflection moves at the faster outgoing speed");
+        check(near(length(primary.velocity), length(incoming.velocity) * 1.25f),
+              "the first wall impact increases the launch speed by 25 percent");
         if (splits) {
             const Bullet& fragment = game.bullets.back();
-            check(fragment.motion == BulletMotion::Reflected && fragment.velocity.x < primary.velocity.x &&
+            check(fragment.motion == BulletMotion::Ricochet && fragment.velocity.x < primary.velocity.x &&
                   fragment.velocity.y > 0 && fragment.velocity.y < primary.velocity.y &&
                   near(length(fragment.velocity), length(primary.velocity)),
                   "the extra fragment takes a shallower path into the arena at the same speed");
@@ -753,12 +754,34 @@ void ricochetTests() {
                   "splitting preserves the total absorbable energy");
         }
 
-        game.bullets.resize(1);
-        game.bullets.front().p.x = splits ? primary.radius : Width - primary.radius;
-        advance(game, Frame);
-        check(game.bullets.size() == 1 && near(game.bullets.front().velocity.x, primary.velocity.x),
-              "a reflected projectile continues out through the opposite wall");
+        const auto count = game.bullets.size();
+        for (int impact = 0; impact < 2; ++impact) {
+            std::array<Vec, 2> previousVelocities;
+            for (size_t i = 0; i < count; ++i) {
+                Bullet& b = game.bullets[i];
+                previousVelocities[i] = b.velocity;
+                b.p.x = b.velocity.x > 0 ? Width - b.radius : b.radius;
+            }
+            advance(game, Frame);
+            check(game.bullets.size() == count, "later wall impacts keep the same number of projectiles");
+            for (size_t i = 0; i < count; ++i) {
+                const Vec before = previousVelocities[i];
+                const Bullet& b = game.bullets[i];
+                check(near(b.velocity.x, -before.x * 1.25f) && near(b.velocity.y, before.y * 1.25f),
+                      "each later wall impact accelerates ordinary ricochets and both split fragments");
+            }
+        }
     }
+
+    game.enemyFire(spawn(EnemyKind::Ricochet, 140));
+    game.player = {Width / 2, Top + 30};
+    const Bullet crossing = game.bullets.front();
+    const float firstImpact = (crossing.p.x - crossing.radius) / -crossing.velocity.x;
+    const float nextCrossing = (Width - 2.f * crossing.radius) / (-crossing.velocity.x * 1.25f);
+    advance(game, firstImpact + nextCrossing + Frame);
+    check(game.bullets.size() == 1 && game.bullets.front().velocity.x < 0 &&
+          near(length(game.bullets.front().velocity), 195.f * 1.25f * 1.25f),
+          "one projectile reaches the opposite wall during normal flight and accelerates again");
 
     game.enemyFire(spawn(EnemyKind::SplittingRicochet, Width / 2 - 1.f, 380.f));
     checkApproach(game.bullets.front(), true);

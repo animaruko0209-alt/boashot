@@ -7,8 +7,9 @@ constexpr float HazardStart = 8.f;
 constexpr float FirstWaveDelay = 1.5f;
 constexpr float ShipRadius = 9.f;
 constexpr float EnemyEntryDuration = 1.25f;
-constexpr float RicochetApproachSpeed = 120.f, RicochetReflectedSpeed = 195.f;
+constexpr float RicochetLaunchSpeed = 195.f, RicochetSpeedMultiplier = 1.25f;
 constexpr float RicochetAngleSpread = 14.f * Pi / 180.f, RicochetMaxAngle = 62.f * Pi / 180.f;
+constexpr float RicochetMinAngle = 10.f * Pi / 180.f;
 constexpr float RicochetBottomMargin = 48.f;
 constexpr float RicochetSplitAngle = Pi / 7;
 
@@ -512,50 +513,53 @@ void Game::explode(Vec p, float directDamage, Enemy* directTarget) {
 
 void Game::updateBullets(float dt) {
     std::vector<Bullet> fragments;
-    for (auto& bullet : bullets) {
-        if (!bullet.alive) continue;
+    for (auto& bullet : bullets)
+        advanceBullet(bullet, dt, dt, fragments);
+    bullets.insert(bullets.end(), fragments.begin(), fragments.end());
+}
 
-        Vec previous = bullet.p;
-        float remaining = dt;
-        const bool splits = bullet.motion == BulletMotion::SplittingRicochet;
-        if (splits || bullet.motion == BulletMotion::Ricochet) {
-            const float wallX = bullet.velocity.x < 0 ? bullet.radius : Width - bullet.radius;
-            const float timeToWall = std::max(0.f, (wallX - bullet.p.x) / bullet.velocity.x);
-            if (timeToWall <= dt) {
-                // 反射前後を別々に判定し、壁に当たる前の吸収やバリアを優先する。
-                bullet.p = {wallX, bullet.p.y + bullet.velocity.y * timeToWall};
-                resolveBulletContact(bullet, previous, dt);
-                if (!bullet.alive) continue;
-
-                previous = bullet.p;
-                remaining -= timeToWall;
-                bullet.motion = BulletMotion::Reflected;
-                bullet.velocity = unit({-bullet.velocity.x, bullet.velocity.y}) * RicochetReflectedSpeed;
-                burst(bullet.p, 1, 6);
-
-                if (splits) {
-                    bullet.radius = 6.f;
-                    bullet.damage = 10.f;
-                    bullet.energy *= .5f;
-                    bullet.enteredConeAt.reset();
-
-                    Bullet fragment = bullet;
-                    const float speed = length(bullet.velocity);
-                    const float reflectedAngle = std::atan2(bullet.velocity.y, std::abs(bullet.velocity.x));
-                    const float angle = reflectedAngle - std::min(RicochetSplitAngle, reflectedAngle * .55f);
-                    fragment.velocity = {std::copysign(std::cos(angle) * speed, bullet.velocity.x),
-                                         std::sin(angle) * speed};
-                    fragment.p = fragment.p + fragment.velocity * remaining;
-                    resolveBulletContact(fragment, previous, dt);
-                    if (fragment.alive) fragments.push_back(fragment);
-                }
+void Game::advanceBullet(Bullet& bullet, float dt, float remaining, std::vector<Bullet>& fragments) {
+    while (bullet.alive) {
+        const Vec previous = bullet.p;
+        float travelTime = remaining;
+        float wallX = 0.f;
+        bool hitsWall = false;
+        if (bullet.motion != BulletMotion::Straight && bullet.velocity.x != 0.f) {
+            wallX = bullet.velocity.x < 0 ? bullet.radius : Width - bullet.radius;
+            const float timeToWall = std::max(0.f, (wallX - previous.x) / bullet.velocity.x);
+            if (timeToWall <= remaining) {
+                travelTime = timeToWall;
+                hitsWall = true;
             }
         }
 
-        bullet.p = previous + bullet.velocity * remaining;
+        // 反射前後を別々に判定し、壁に当たる前の吸収やバリアを優先する。
+        bullet.p = previous + bullet.velocity * travelTime;
+        if (hitsWall) bullet.p.x = wallX;
         resolveBulletContact(bullet, previous, dt);
+        if (!hitsWall || !bullet.alive) return;
+
+        remaining -= travelTime;
+        bullet.velocity = Vec{-bullet.velocity.x, bullet.velocity.y} * RicochetSpeedMultiplier;
+        burst(bullet.p, 1, 6);
+
+        if (bullet.motion == BulletMotion::SplittingRicochet) {
+            bullet.motion = BulletMotion::Ricochet;
+            bullet.radius = 6.f;
+            bullet.damage = 10.f;
+            bullet.energy *= .5f;
+            bullet.enteredConeAt.reset();
+
+            Bullet fragment = bullet;
+            const float speed = length(bullet.velocity);
+            const float reflectedAngle = std::atan2(bullet.velocity.y, std::abs(bullet.velocity.x));
+            const float angle = reflectedAngle - std::min(RicochetSplitAngle, reflectedAngle * .4f);
+            fragment.velocity = {std::copysign(std::cos(angle) * speed, bullet.velocity.x),
+                                 std::sin(angle) * speed};
+            advanceBullet(fragment, dt, remaining, fragments);
+            if (fragment.alive) fragments.push_back(fragment);
+        }
     }
-    bullets.insert(bullets.end(), fragments.begin(), fragments.end());
 }
 
 void Game::resolveBulletContact(Bullet& bullet, Vec previous, float dt) {
@@ -713,12 +717,13 @@ void Game::enemyFire(Enemy& enemy) {
             bullet.p = enemy.nextRicochetMuzzle();
             const float side = enemy.nextRicochetToRight ? 1.f : -1.f;
             const float wallX = side < 0 ? bullet.radius : Width - bullet.radius;
-            // 遠い壁を狙うときは角度の範囲全体を浅くし、画面内で反射させる。
+            // 最初の壁に続いて反対側の壁にも画面内で届くよう、角度を浅くする。
             const float availableDrop = std::max(0.f, bottom() - bullet.p.y - RicochetBottomMargin);
-            const float maxAngle = std::min(RicochetMaxAngle, std::atan2(availableDrop, std::abs(wallX - bullet.p.x)));
-            const float minAngle = std::max(0.f, maxAngle - RicochetAngleSpread);
+            const float wallTravel = std::abs(wallX - bullet.p.x) + Width;
+            const float maxAngle = clamp(std::atan2(availableDrop, wallTravel), RicochetMinAngle, RicochetMaxAngle);
+            const float minAngle = std::max(RicochetMinAngle, maxAngle - RicochetAngleSpread);
             const float angle = minAngle + (maxAngle - minAngle) * random();
-            bullet.velocity = Vec{side * std::cos(angle), std::sin(angle)} * RicochetApproachSpeed;
+            bullet.velocity = Vec{side * std::cos(angle), std::sin(angle)} * RicochetLaunchSpeed;
             bullet.motion = splits ? BulletMotion::SplittingRicochet : BulletMotion::Ricochet;
             bullet.energy = 6.f;
             bullets.push_back(bullet);

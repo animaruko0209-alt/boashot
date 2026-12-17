@@ -106,8 +106,7 @@ struct Input {
 enum class BulletMotion {
     Straight,
     Ricochet,
-    SplittingRicochet,
-    Reflected
+    SplittingRicochet
 };
 
 struct Bullet {
@@ -242,6 +241,7 @@ private:
     void launchCharge();
     void launchGrenade();
     void updateBullets(float dt);
+    void advanceBullet(Bullet& bullet, float dt, float remaining, std::vector<Bullet>& fragments);
     void resolveBulletContact(Bullet& bullet, Vec previous, float dt);
     void updateWeapons(float dt, const Input& input);
     void updateEnemies(float dt);

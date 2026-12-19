@@ -26,6 +26,10 @@ constexpr float ExplosionRadius = 110.f, ExplosionDuration = .42f;
 constexpr float ParadeCost = 20.f, ParadeDuration = 6.f, TerrainRadius = 94.f;
 constexpr int MaxLevel = 10;
 constexpr float LevelUpFlashDuration = .45f;
+constexpr float BossAttackDuration = 4.6f;
+constexpr float BossFanRestDuration = 2.9f, BossSpiralRestDuration = 6.f;
+constexpr float BossFanCycle = BossAttackDuration + BossFanRestDuration;
+constexpr float BossPatternCycle = BossFanCycle + BossAttackDuration + BossSpiralRestDuration;
 
 struct Vec {
     float x = 0, y = 0;
@@ -106,7 +110,8 @@ struct Input {
 enum class BulletMotion {
     Straight,
     Ricochet,
-    SplittingRicochet
+    SplittingRicochet,
+    Spiral
 };
 
 struct Bullet {
@@ -116,6 +121,8 @@ struct Bullet {
     // 吸収量
     float energy = 1.5f, damage = 14, radius = 7;
     std::optional<float> enteredConeAt;
+    Vec spiralCenter;
+    float spiralStartAngle = 0, spiralAge = 0;
 };
 
 struct Shot {
@@ -134,10 +141,20 @@ struct Enemy {
     Vec p;
     float hp = ScoutBaseHp, maxHp = ScoutBaseHp, age = 0, nextShot = 1.25f, anchorX = 0;
     bool alive = true, nextShotIsRicochet = true, nextRicochetToRight = false;
+    int spiralBulletCount = 0;
+    float nextBossRicochetBurst = 0;
+    float bossRicochetRightStart = 0;
+    int bossRicochetLeftShots = 0, bossRicochetRightShots = 0;
 
     bool absorbingShots() const;
     Vec nextRicochetMuzzle() const { return p + Vec{nextRicochetToRight ? 13.f : -13.f, 16.f}; }
-    bool bossResting() const { return std::fmod(age, 7.5f) > 4.6f; }
+    float bossPatternTime() const { return std::fmod(age, BossPatternCycle); }
+    bool bossSpiralPattern() const { return bossPatternTime() >= BossFanCycle; }
+    float bossAttackTime() const {
+        const float time = bossPatternTime();
+        return time >= BossFanCycle ? time - BossFanCycle : time;
+    }
+    bool bossResting() const { return bossAttackTime() > BossAttackDuration; }
     bool targetBehind(Vec target) const { return target.y < p.y; }
     Vec rearMuzzle() const { return p + Vec{0, -32}; }
 };
@@ -182,6 +199,7 @@ public:
     float absorbTime = 0, absorbCooldown = 0, absorbCooldownTotal = 0, onParadeTime = 0;
     bool absorbing = false, charging = false, barrierActive = false,
         bossSpawned = false, skillUnlocked = false;
+    bool bossTest = false;
 
     int wave = 0, nextId = 1, stage = 1, level = 1; // 0は第1ウェーブの出現前。
     float levelXp = 0, levelUpFlash = 0;
@@ -213,6 +231,7 @@ public:
     bool inCone(Vec p) const;
 
     void start();
+    void startBossTest();
     void stopActions();
     void update(float dt, const Input& input);
     void spawnEnemy(EnemyKind kind, Vec position);
@@ -248,6 +267,8 @@ private:
     void updateWrecks(float dt);
     void updateGimmick();
     void spawnWave();
+    void spawnBoss();
+    void fireRicochet(Vec muzzle, float side, BulletMotion motion, std::optional<float> fixedAngle = std::nullopt);
 
     void explode(Vec p, float directDamage, Enemy* directTarget);
     void damageEnemy(Enemy& enemy, float damage, int effect);

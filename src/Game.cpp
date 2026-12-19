@@ -7,11 +7,29 @@ constexpr float HazardStart = 8.f;
 constexpr float FirstWaveDelay = 1.5f;
 constexpr float ShipRadius = 9.f;
 constexpr float EnemyEntryDuration = 1.25f;
+constexpr float BossShotInterval = .65f, BossSpiralShotInterval = .13f;
+constexpr float BossRicochetBurstPause = .65f, BossRicochetDirectionDelay = .5f;
+constexpr float BossRicochetAngle = 12.f * Pi / 180.f;
+constexpr int BossRicochetBurstShots = 10;
+constexpr float BossSpiralBaseRadius = 75.f, BossSpiralSpeed = 250.f;
+constexpr int BossSpiralArms = 4, BossSpiralRockInterval = 5;
 constexpr float RicochetLaunchSpeed = 195.f, RicochetSpeedMultiplier = 1.25f;
 constexpr float RicochetAngleSpread = 14.f * Pi / 180.f, RicochetMaxAngle = 62.f * Pi / 180.f;
 constexpr float RicochetMinAngle = 10.f * Pi / 180.f;
 constexpr float RicochetBottomMargin = 48.f;
 constexpr float RicochetSplitAngle = Pi / 7;
+
+void placeSpiralBullet(Bullet& bullet) {
+    // 弧長からインボリュート曲線のパラメータを求め、曲線上の移動速度を一定にする。
+    const float parameter = std::sqrt(2.f * BossSpiralSpeed * bullet.spiralAge / BossSpiralBaseRadius);
+    const float ratio = std::sqrt(1.f + parameter * parameter);
+    const float radius = BossSpiralBaseRadius * ratio;
+    const float angle = bullet.spiralStartAngle + parameter - std::atan(parameter);
+    const Vec radial{std::cos(angle), std::sin(angle)};
+    const Vec tangent{-radial.y, radial.x};
+    bullet.p = bullet.spiralCenter + radial * radius;
+    bullet.velocity = (radial + tangent * parameter) * (BossSpiralSpeed / ratio);
+}
 
 float enemyRadius(EnemyKind kind) {
     switch (kind) {
@@ -122,6 +140,7 @@ void Game::start() {
     nextId = 1;
     randomState = 0xB0A501u;
     absorbing = charging = barrierActive = bossSpawned = skillUnlocked = false;
+    bossTest = false;
     normalShotCooldown = 0;
 
     bullets.clear();
@@ -131,6 +150,12 @@ void Game::start() {
     wrecks.clear();
     explosions.clear();
     stats = {};
+}
+
+void Game::startBossTest() {
+    start();
+    bossTest = true;
+    spawnBoss();
 }
 
 void Game::cancelCharge() {
@@ -330,8 +355,7 @@ void Game::updateCombat(float dt, const Input& input) {
     // 撃破済みの敵は前フレームの末尾で取り除かれている。
     if (!bossSpawned && enemies.empty() && clock >= FirstWaveDelay) {
         if (wave == WavesPerStage) {
-            spawnEnemy(EnemyKind::Boss, {Width / 2, Top + 40});
-            bossSpawned = true;
+            spawnBoss();
         } else {
             spawnWave();
         }
@@ -519,12 +543,21 @@ void Game::updateBullets(float dt) {
 }
 
 void Game::advanceBullet(Bullet& bullet, float dt, float remaining, std::vector<Bullet>& fragments) {
+    if (bullet.alive && bullet.motion == BulletMotion::Spiral) {
+        const Vec previous = bullet.p;
+        bullet.spiralAge += remaining;
+        placeSpiralBullet(bullet);
+        resolveBulletContact(bullet, previous, dt);
+        return;
+    }
+
     while (bullet.alive) {
         const Vec previous = bullet.p;
         float travelTime = remaining;
         float wallX = 0.f;
         bool hitsWall = false;
-        if (bullet.motion != BulletMotion::Straight && bullet.velocity.x != 0.f) {
+        if ((bullet.motion == BulletMotion::Ricochet || bullet.motion == BulletMotion::SplittingRicochet) &&
+            bullet.velocity.x != 0.f) {
             wallX = bullet.velocity.x < 0 ? bullet.radius : Width - bullet.radius;
             const float timeToWall = std::max(0.f, (wallX - previous.x) / bullet.velocity.x);
             if (timeToWall <= remaining) {
@@ -598,6 +631,15 @@ void Game::resolveBulletContact(Bullet& bullet, Vec previous, float dt) {
 
     if (bullet.p.x < -70 || bullet.p.x > Width + 180 ||
         bullet.p.y < Top - 100 || bullet.p.y > bottom() + 100) {
+        if (bullet.motion == BulletMotion::Spiral) {
+            // 渦の軌道は一度画面外に出ても戻ってくるため、全域を越えるまで残す。
+            const Vec farthest{
+                std::max(bullet.spiralCenter.x + 70, Width + 180 - bullet.spiralCenter.x),
+                std::max(bullet.spiralCenter.y - (Top - 100), bottom() + 100 - bullet.spiralCenter.y)
+            };
+            if (length(bullet.p - bullet.spiralCenter) <= length(farthest))
+                return;
+        }
         bullet.alive = false;
     }
 }
@@ -671,10 +713,38 @@ void Game::spawnWave() {
     }
 }
 
+void Game::spawnBoss() {
+    wave = WavesPerStage;
+    spawnEnemy(EnemyKind::Boss, {Width / 2, Top + 40});
+    bossSpawned = true;
+}
+
+void Game::fireRicochet(Vec muzzle, float side, BulletMotion motion, std::optional<float> fixedAngle) {
+    Bullet bullet;
+    bullet.p = muzzle;
+    float angle;
+    if (fixedAngle) {
+        angle = *fixedAngle;
+    } else {
+        const float wallX = side < 0 ? bullet.radius : Width - bullet.radius;
+        // 最初の壁に続いて反対側の壁にも画面内で届くよう、角度を浅くする。
+        const float availableDrop = std::max(0.f, bottom() - bullet.p.y - RicochetBottomMargin);
+        const float wallTravel = std::abs(wallX - bullet.p.x) + Width;
+        const float maxAngle = clamp(std::atan2(availableDrop, wallTravel), RicochetMinAngle, RicochetMaxAngle);
+        const float minAngle = std::max(RicochetMinAngle, maxAngle - RicochetAngleSpread);
+        angle = minAngle + (maxAngle - minAngle) * random();
+    }
+    bullet.velocity = Vec{side * std::cos(angle), std::sin(angle)} * RicochetLaunchSpeed;
+    bullet.motion = motion;
+    bullet.energy = 6.f;
+    bullets.push_back(bullet);
+}
+
 void Game::enemyFire(Enemy& enemy) {
     if (enemy.kind == EnemyKind::Boss) {
         // 正面の弾幕を休んでいる間も、背後に回った自機には迎撃弾を撃つ。
         if (enemy.targetBehind(player)) {
+            enemy.bossRicochetLeftShots = enemy.bossRicochetRightShots = 0;
             const Vec origin = enemy.rearMuzzle();
             const Vec offset = player - origin;
             const float aim = std::atan2(offset.y, offset.x);
@@ -689,7 +759,54 @@ void Game::enemyFire(Enemy& enemy) {
         }
 
         // 弾幕の合間に射撃を休み、プレイヤーの反撃時間を作る。
-        if (enemy.bossResting()) return;
+        if (enemy.bossResting()) {
+            enemy.bossRicochetLeftShots = enemy.bossRicochetRightShots = 0;
+            return;
+        }
+
+        if (enemy.bossSpiralPattern()) {
+            // 同じ曲線を後続の弾がたどり、4本の回転しながら広がる弾列を作る。
+            for (int arm = 0; arm < BossSpiralArms; ++arm) {
+                Bullet bullet;
+                bullet.motion = BulletMotion::Spiral;
+                bullet.spiralCenter = enemy.p;
+                bullet.spiralStartAngle = arm * (2 * Pi / BossSpiralArms);
+                placeSpiralBullet(bullet);
+
+                // 連射をまたいで数え、5発目ごとに吸収できない岩弾を混ぜる。
+                enemy.spiralBulletCount = (enemy.spiralBulletCount + 1) % BossSpiralRockInterval;
+                if (enemy.spiralBulletCount == 0) {
+                    bullet.rock = true;
+                    bullet.radius = 10;
+                    bullet.damage = 20;
+                }
+                bullets.push_back(bullet);
+            }
+            // 渦状弾幕と並行して左へ10連射し、少し遅れて右へも10連射する。
+            if (enemy.age >= enemy.nextBossRicochetBurst) {
+                if (enemy.bossRicochetLeftShots == 0 && enemy.bossRicochetRightShots == 0) {
+                    const float remaining = BossAttackDuration - enemy.bossAttackTime();
+                    const float burstDuration = BossRicochetDirectionDelay +
+                        BossRicochetBurstShots * BossSpiralShotInterval;
+                    if (remaining < burstDuration)
+                        return;
+                    enemy.bossRicochetRightStart = enemy.age + BossRicochetDirectionDelay;
+                }
+                if (enemy.bossRicochetLeftShots < BossRicochetBurstShots) {
+                    fireRicochet(enemy.p + Vec{-70, 30}, -1.f, BulletMotion::Ricochet, BossRicochetAngle);
+                    ++enemy.bossRicochetLeftShots;
+                }
+                if (enemy.age >= enemy.bossRicochetRightStart && enemy.bossRicochetRightShots < BossRicochetBurstShots) {
+                    fireRicochet(enemy.p + Vec{70, 30}, 1.f, BulletMotion::Ricochet, BossRicochetAngle);
+                    ++enemy.bossRicochetRightShots;
+                }
+                if (enemy.bossRicochetLeftShots == BossRicochetBurstShots && enemy.bossRicochetRightShots == BossRicochetBurstShots) {
+                    enemy.bossRicochetLeftShots = enemy.bossRicochetRightShots = 0;
+                    enemy.nextBossRicochetBurst = enemy.age + BossRicochetBurstPause;
+                }
+            }
+            return;
+        }
 
         for (int i = 0; i < 17; ++i) {
             float angle = Pi / 2 + (i - 8) * .072f + std::sin(enemy.age * 2) * .16f;
@@ -714,23 +831,12 @@ void Game::enemyFire(Enemy& enemy) {
 
     const bool splits = enemy.kind == EnemyKind::SplittingRicochet;
     if (splits || enemy.kind == EnemyKind::Ricochet) {
-        const bool fireRicochet = enemy.nextShotIsRicochet;
-        enemy.nextShotIsRicochet = !fireRicochet;
-        if (fireRicochet) {
-            Bullet bullet;
-            bullet.p = enemy.nextRicochetMuzzle();
+        const bool launchRicochet = enemy.nextShotIsRicochet;
+        enemy.nextShotIsRicochet = !launchRicochet;
+        if (launchRicochet) {
             const float side = enemy.nextRicochetToRight ? 1.f : -1.f;
-            const float wallX = side < 0 ? bullet.radius : Width - bullet.radius;
-            // 最初の壁に続いて反対側の壁にも画面内で届くよう、角度を浅くする。
-            const float availableDrop = std::max(0.f, bottom() - bullet.p.y - RicochetBottomMargin);
-            const float wallTravel = std::abs(wallX - bullet.p.x) + Width;
-            const float maxAngle = clamp(std::atan2(availableDrop, wallTravel), RicochetMinAngle, RicochetMaxAngle);
-            const float minAngle = std::max(RicochetMinAngle, maxAngle - RicochetAngleSpread);
-            const float angle = minAngle + (maxAngle - minAngle) * random();
-            bullet.velocity = Vec{side * std::cos(angle), std::sin(angle)} * RicochetLaunchSpeed;
-            bullet.motion = splits ? BulletMotion::SplittingRicochet : BulletMotion::Ricochet;
-            bullet.energy = 6.f;
-            bullets.push_back(bullet);
+            fireRicochet(enemy.nextRicochetMuzzle(), side,
+                         splits ? BulletMotion::SplittingRicochet : BulletMotion::Ricochet);
             enemy.nextRicochetToRight = !enemy.nextRicochetToRight;
             return;
         }
@@ -773,10 +879,20 @@ void Game::updateEnemies(float dt) {
 
         if (boss) {
             enemy.p.y = std::min(Top + 135.f, enemy.p.y + 85 * dt);
-            enemy.p.x = Width / 2 + std::sin(enemy.age * .7f) * 140;
+            // 渦状弾幕を撃つ間は中央で静止し、前後の休止中に横移動の幅を滑らかに変える。
+            const float cycle = enemy.bossPatternTime();
+            const float approach = clamp((cycle - BossAttackDuration) / BossFanRestDuration, 0.f, 1.f);
+            const float depart = clamp((BossPatternCycle - cycle) / BossSpiralRestDuration, 0.f, 1.f);
+            enemy.p.x = Width / 2 + std::sin(enemy.age * .7f) * 140 * (1.f - approach * depart);
             if (enemy.age >= enemy.nextShot) {
+                const bool spiral = enemy.bossSpiralPattern();
+                const bool resting = enemy.bossResting();
+                const bool rearAttack = enemy.targetBehind(player);
                 enemyFire(enemy);
-                enemy.nextShot = enemy.age + .65f;
+                enemy.nextShot = enemy.age + (spiral && !resting && !rearAttack ? BossSpiralShotInterval : BossShotInterval);
+                // 渦状弾幕後の休止が明けるタイミングで通常弾幕をすぐに再開する。
+                if (spiral && resting && !rearAttack)
+                    enemy.nextShot = std::min(enemy.nextShot, enemy.age + BossPatternCycle - cycle);
             }
         } else {
             // 画面上から登場し、その後は横に揺れながら攻撃を続ける。
@@ -900,7 +1016,8 @@ void Game::burst(Vec p, int kind, int count) {
 void Game::complete() {
     phase = Phase::Clear;
     stopActions();
-    profile.stage = std::min(99999, stage + 1);
+    if (!bossTest)
+        profile.stage = std::min(99999, stage + 1);
 }
 
 } // namespace boa

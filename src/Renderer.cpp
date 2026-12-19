@@ -90,38 +90,107 @@ std::wstring seconds(float value) {
     return std::to_wstring(tenths / 10) + L"." + std::to_wstring(tenths % 10) + L" 秒";
 }
 
-void background(float time, int x = 0, int worldTop = 0, int height = Height, float scale = 1.f) {
-    const int width = static_cast<int>(std::lround(Width * scale));
-    const int tileHeight = std::max(1, static_cast<int>(std::lround(Height * scale)));
-    int firstTile = worldTop % tileHeight;
-    if (firstTile > 0)
-        firstTile -= tileHeight;
-    box(x, 0, width, height, Ink);
+struct StarLayer {
+    int count;
+    float speed, trail;
+    Rgb color;
+};
 
-    // 同じ座標系で星を繰り返し、戦闘領域の上下でも背景をつなげる。
-    for (int layer = 0; layer < 3; ++layer) {
-        const unsigned color = layer == 2
-            ? GetColor(121, 164, 184)
-            : GetColor(29 + layer * 20, 48 + layer * 20, 70 + layer * 20);
-        const int starWidth = std::max(1, static_cast<int>(std::lround(2 * scale)));
-        const int starHeight = std::max(1, static_cast<int>(std::lround((layer == 2 ? 3 : 2) * scale)));
-        for (int i = 0; i < 65; ++i) {
-            const int starX = (i * 157 + layer * 263) % Width;
-            const double starY = std::fmod(i * 73.f + layer * 117 + time * (18 + layer * 35), Height);
-            for (int tile = firstTile; tile < height; tile += tileHeight) {
-                const int y = tile + static_cast<int>(starY * scale);
-                if (y + starHeight > 0 && y < height)
-                    box(x + static_cast<int>(starX * scale), y, starWidth, starHeight, color);
-            }
+// 視点に近いほど移動量と見かけの大きさが同じ比率で増える。
+constexpr StarLayer DistantStars{96, 12.f, 0.f, {42, 59, 79}};
+constexpr std::array NearerStars{
+    StarLayer{55, 42.f, 2.f, {62, 84, 110}},
+    StarLayer{28, 110.f, 8.f, {89, 120, 145}},
+    StarLayer{12, 220.f, 26.f, {113, 147, 166}}
+};
+
+int makeStarGlow() {
+    constexpr int Size = 64;
+    const int image = MakeARGB8ColorSoftImage(Size, Size);
+    if (image < 0)
+        return -1;
+
+    // 輪郭から中心へ滑らかに透明度が変わる、ぼけた光をテクスチャにする。
+    for (int y = 0; y < Size; ++y) {
+        const float dy = (y + .5f) * 2.f / Size - 1.f;
+        for (int x = 0; x < Size; ++x) {
+            const float dx = (x + .5f) * 2.f / Size - 1.f;
+            const float falloff = std::max(0.f, 1.f - dx * dx - dy * dy);
+            const int alpha = static_cast<int>(std::lround(165.f * falloff * falloff));
+            DrawPixelSoftImage(image, x, y, 255, 255, 255, alpha);
         }
     }
+    const int graph = CreateGraphFromSoftImage(image);
+    DeleteSoftImage(image);
+    return graph;
+}
 
-    Vec planet{x + (Width + 40) * scale, worldTop + (550 + time * 9.f) * scale};
+float firstScrollY(float position, float speed, float period, float time, int worldTop, float scale) {
+    const float tileHeight = period * scale;
+    const float y = std::fmod(worldTop + (position + time * speed) * scale, tileHeight);
+    // 直前のタイルも描き、光跡や惑星が画面上端で途切れないようにする。
+    return y > 0.f ? y - tileHeight : y;
+}
+
+void drawStarLayer(const StarLayer& layer, int glow, uint32_t seed, float time, int x, int worldTop, int height, float scale) {
+    // 毎フレーム同じ星の配置を再現する。戦闘用の乱数には影響しない。
+    const auto random = [&seed]() {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<float>(seed >> 8) / 16777216.f;
+    };
+    const unsigned color = layer.color.color();
+    const float diameter = layer.speed / DistantStars.speed * scale;
+    const float radius = diameter / 2.f;
+    const float tileHeight = Height * scale;
+    if (diameter > 1.f)
+        SetDrawBright(layer.color.red, layer.color.green, layer.color.blue);
+    for (int i = 0; i < layer.count; ++i) {
+        const float starX = x + random() * Width * scale;
+        const float starY = random() * Height;
+        const float trail = layer.trail * (.65f + random() * .7f) * scale;
+        for (float y = firstScrollY(starY, layer.speed, Height, time, worldTop, scale);
+             y < height; y += tileHeight) {
+            if (y + trail + diameter <= 0)
+                continue;
+            if (diameter <= 1.f) {
+                box(static_cast<int>(starX), static_cast<int>(std::lround(y + trail)), 1, 1, color);
+                continue;
+            }
+            DrawExtendGraphF(starX - radius, y, starX + radius, y + trail + diameter, glow, TRUE);
+        }
+    }
+    SetDrawBright(255, 255, 255);
+}
+
+void drawPlanet(float time, int x, int worldTop, int height, float scale) {
+    constexpr float Period = Height * 2.f;
+    const float radius = 339 * scale;
+    // 恒星よりさらにゆっくり流れる惑星も、画面外で繰り返す。
     SetDrawBlendMode(DX_BLENDMODE_ALPHA, 100);
-    circle(planet, 328 * scale, GetColor(19, 29, 49));
-    circle(planet, 328 * scale, GetColor(65, 105, 127), false);
-    circle(planet, 339 * scale, GetColor(40, 68, 88), false);
+    for (float y = firstScrollY(550.f, 6.f, Period, time, worldTop, scale);
+         y < height + radius; y += Period * scale) {
+        if (y + radius <= 0)
+            continue;
+        const Vec planet{x + (Width + 40) * scale, y};
+        circle(planet, 328 * scale, GetColor(19, 29, 49));
+        circle(planet, 328 * scale, GetColor(65, 105, 127), false);
+        circle(planet, radius, GetColor(40, 68, 88), false);
+    }
     SetDrawBlendMode(DX_BLENDMODE_NOBLEND, 0);
+}
+
+void background(int glow, float time, int x = 0, int worldTop = 0, int height = Height, float scale = 1.f) {
+    const int width = static_cast<int>(std::lround(Width * scale));
+    box(x, 0, width, height, Ink);
+
+    // 同じ座標系で奥から手前へ重ね、戦闘領域の上下でも背景をつなげる。
+    drawPlanet(time, x, worldTop, height, scale);
+    drawStarLayer(DistantStars, glow, 0x1287u, time, x, worldTop, height, scale);
+    SetDrawMode(DX_DRAWMODE_BILINEAR);
+    for (size_t i = 0; i < NearerStars.size(); ++i)
+        drawStarLayer(NearerStars[i], glow, 0x6321u + static_cast<uint32_t>(i) * 1021u,
+                      time, x, worldTop, height, scale);
+    SetDrawMode(DX_DRAWMODE_NEAREST);
 }
 
 void drawJet(Vec p, int graph, float scale) {
@@ -282,7 +351,7 @@ void drawBullet(const Bullet& bullet, float absorbTime) {
 
     const bool splits = bullet.motion == BulletMotion::SplittingRicochet;
     const unsigned color = bullet.crossfire ? Green : splits ? SplittingRicochet
-        : bullet.motion == BulletMotion::Straight ? Cyan : Ricochet;
+        : bullet.motion == BulletMotion::Ricochet ? Ricochet : Cyan;
     SetDrawBlendMode(DX_BLENDMODE_ADD, 65);
     drawLayer(r + 5, color);
     SetDrawBlendMode(DX_BLENDMODE_NOBLEND, 0);
@@ -319,7 +388,8 @@ bool Renderer::initialize() {
     scene = MakeScreen(Width, std::max(Height, Top + arenaHeight_ + hudHeight));
     playerJet = LoadGraphToResource(L"BOASHOT_PLAYER_JET", L"PNG");
     enemyJet = LoadGraphToResource(L"BOASHOT_ENEMY_JET", L"PNG");
-    if (scene < 0 || playerJet < 0 || enemyJet < 0)
+    starGlow = makeStarGlow();
+    if (scene < 0 || playerJet < 0 || enemyJet < 0 || starGlow < 0)
         return false;
     fontSmall = CreateFontToHandle(L"Yu Gothic UI", 17, 4, DX_FONTTYPE_ANTIALIASING_4X4);
     fontBody = CreateFontToHandle(L"Yu Gothic UI", 23, 5, DX_FONTTYPE_ANTIALIASING_4X4);
@@ -332,6 +402,7 @@ void Renderer::shutdown() {
     DeleteGraph(scene);
     DeleteGraph(playerJet);
     DeleteGraph(enemyJet);
+    DeleteGraph(starGlow);
     DeleteFontToHandle(fontSmall);
     DeleteFontToHandle(fontBody);
     DeleteFontToHandle(fontTitle);
@@ -436,7 +507,7 @@ void Renderer::enemySprite(const Enemy& e, const Game& g) const {
 void Renderer::drawHud(const Game& g) const {
     box(0, 0, Width, Top, Ink);
     line(20, Top - 1, Width - 20, Top - 1, Rule);
-    text(20, 13, L"STAGE " + std::to_wstring(g.stage), Muted, fontSmall);
+    text(20, 13, L"STAGE " + std::to_wstring(g.stage) + (g.bossTest ? L"  TEST" : L""), Muted, fontSmall);
 
     text(20, 42, L"ライフ  " + number(std::ceil(g.hp)) + L" / " + number(g.maxHp()), White, fontSmall);
     meter(20, 70, 180, g.hp, g.maxHp(), g.hp <= g.maxHp() * .30f ? Red : PlayerHp);
@@ -471,7 +542,7 @@ void Renderer::drawHud(const Game& g) const {
     text(20, bottom + 60, L"左クリック  発動  /  右クリック  吸収", White, fontSmall);
     text(380, bottom + 60, L"ホイール  アクション選択", White, fontSmall);
     text(20, bottom + 82, L"WASD / 矢印  移動  /  P  一時停止", Muted, fontSmall);
-    text(380, bottom + 82, L"Space長押し 通常弾", White, fontSmall);
+    text(380, bottom + 82, L"Space長押し 通常弾 / F2 ボステスト", White, fontSmall);
 
     for (int i = 0; i < static_cast<int>(ActionOrder.size()); ++i) {
         drawActionCard(g, i, 20 + i * 145, bottom + 6, 135);
@@ -545,6 +616,8 @@ void Renderer::drawSideHud(const Game& g, int left, int right, int width, int he
     width -= Padding * 2;
 
     text(left, y + 20, L"STAGE " + std::to_wstring(g.stage), White, fontTitle);
+    if (g.bossTest)
+        text(left, y + 52, L"ボステスト", Cyan, fontSmall);
     box(left, y + 70, width, 1, Rule);
     const auto boss = std::find_if(g.enemies.begin(), g.enemies.end(), [](const Enemy& enemy) {
         return enemy.kind == EnemyKind::Boss;
@@ -554,7 +627,8 @@ void Renderer::drawSideHud(const Game& g, int left, int right, int width, int he
         const bool resting = boss->bossResting();
         text(left, y + 86, L"BULWARK", BossHp, fontSmall);
         meter(left, y + 113, width, boss->hp, boss->maxHp, BossHp);
-        text(left, y + 130, behind ? L"後方迎撃中" : resting ? L"反撃のチャンス" : L"弾幕展開中",
+        text(left, y + 130, behind ? L"後方迎撃中" : resting ? L"反撃のチャンス"
+             : boss->bossSpiralPattern() ? L"渦状・跳弾中" : L"弾幕展開中",
              behind ? Red : resting ? Gold : Cyan, fontSmall);
     } else if (!g.bossSpawned) {
         text(left, y + 86, waveLabel(g.wave), White, fontSmall);
@@ -602,12 +676,13 @@ void Renderer::drawSideHud(const Game& g, int left, int right, int width, int he
     text(right, y + 520, L"右クリック  吸収", Muted, fontSmall);
     text(right, y + 547, L"P / Esc  一時停止", Muted, fontSmall);
     text(right, y + 574, L"Space長押し 通常弾", Muted, fontSmall);
+    text(right, y + 598, L"F2  ボステスト", Muted, fontSmall);
 }
 
 void Renderer::drawGame(const Game& g, bool sideHud) const {
     const int bottom = g.bottom();
     const int height = sideHud ? bottom : bottom + BottomHudHeight;
-    background(g.clock, 0, 0, height);
+    background(starGlow, g.clock, 0, 0, height);
 
     // 弾やエフェクトを、その画面の戦闘範囲だけに描く。
     SetDrawArea(0, Top, Width, bottom);
@@ -708,7 +783,8 @@ void Renderer::drawGame(const Game& g, bool sideHud) const {
             meter(130, Top + 9, Width - 150, e.hp, e.maxHp, BossHp);
             const bool rearAttack = e.targetBehind(g.player);
             const bool resting = e.bossResting();
-            text(460, 80, rearAttack ? L"後方迎撃中" : resting ? L"反撃のチャンス" : L"弾幕展開中",
+            text(460, 80, rearAttack ? L"後方迎撃中" : resting ? L"反撃のチャンス"
+                 : e.bossSpiralPattern() ? L"渦状・跳弾中" : L"弾幕展開中",
                  rearAttack ? Red : resting ? Gold : Cyan, fontSmall);
         }
     }
@@ -719,7 +795,7 @@ void Renderer::drawGame(const Game& g, bool sideHud) const {
 }
 
 void Renderer::title(const Game& g, float time) const {
-    background(time);
+    background(starGlow, time);
     centered(94, L"トップビュー縦スクロールシューティング", Cyan, fontSmall);
     centered(141, L"BOASHOT", White, fontHero);
     centered(250, L"ボアショット", Muted, fontTitle);
@@ -728,7 +804,8 @@ void Renderer::title(const Game& g, float time) const {
     centered(416, L"ホイールでアクションを選び、左クリックで発動。", Muted);
     centered(447, L"スペースを押している間、通常弾を発射。", Muted);
     centered(766, L"Enter  出撃   /   STAGE " + std::to_wstring(g.profile.stage), Gold, fontTitle);
-    centered(824, L"Esc  終了", Muted, fontSmall);
+    centered(824, L"F2  ボステスト", Cyan, fontSmall);
+    centered(854, L"Esc  終了", Muted, fontSmall);
     playerSprite({Width / 2, 623}, time, true, 3);
     line(Width / 2, 690, Width / 2, 730, Cyan);
     for (int i = 0; i < 8; ++i) {
@@ -766,11 +843,13 @@ void Renderer::drawScene(const Game& g, float menuTime, bool saveFailed) const {
                     + L"   獲得エネルギー " + number(g.stats.energyGained),
                 White);
             centered(570 + offset, L"最大チャージ  " + number(g.stats.biggestCharge), Muted);
-            centered(635 + offset, L"Enter  次のステージへ     Esc  タイトル", Gold);
+            centered(635 + offset, g.bossTest ? L"Enter  ボステスト再挑戦     Esc  タイトル"
+                                              : L"Enter  次のステージへ     Esc  タイトル", Gold);
         } else if (g.phase == Phase::GameOver) {
             veil(g);
             centered(340 + offset, L"GAME OVER", Red, fontHero);
-            centered(515 + offset, L"Enter  同じステージを再挑戦     Esc  タイトル", Gold);
+            centered(515 + offset, g.bossTest ? L"Enter  ボステスト再挑戦     Esc  タイトル"
+                                              : L"Enter  同じステージを再挑戦     Esc  タイトル", Gold);
         }
     }
 
@@ -789,7 +868,7 @@ void Renderer::drawScene(const Game& g, float menuTime, bool saveFailed) const {
     if (height < screenHeight) {
         const int worldTop = y - static_cast<int>(std::lround(sourceY * scale));
         SetDrawArea(x, 0, x + width, screenHeight);
-        background(titleScreen ? menuTime : g.clock, x, worldTop, screenHeight, scale);
+        background(starGlow, titleScreen ? menuTime : g.clock, x, worldTop, screenHeight, scale);
         SetDrawArea(0, 0, screenWidth, screenHeight);
     }
     if (scale == 1.f) {

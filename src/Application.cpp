@@ -106,6 +106,12 @@ bool Application::updateFrame(float dt, int mouseButtons, int wheelSteps) {
     const bool escape = pressed(KEY_INPUT_ESCAPE);
     const bool pause = pressed(KEY_INPUT_P);
 
+    // ボス戦の試遊はどの画面からでも、そのステージの初期状態で始められる。
+    if (pressed(KEY_INPUT_F2)) {
+        game.startBossTest();
+        return true;
+    }
+
     // 出撃や再開のフレームは画面遷移だけを処理し、次のフレームから戦闘入力を受け取る。
     switch (game.phase) {
     case Phase::Title:
@@ -124,8 +130,12 @@ bool Application::updateFrame(float dt, int mouseButtons, int wheelSteps) {
     case Phase::GameOver:
         if (escape)
             game.phase = Phase::Title;
-        else if (enter)
-            game.start();
+        else if (enter) {
+            if (game.bossTest)
+                game.startBossTest();
+            else
+                game.start();
+        }
         break;
     case Phase::Playing:
         if (pause || escape) {
@@ -134,7 +144,7 @@ bool Application::updateFrame(float dt, int mouseButtons, int wheelSteps) {
         } else {
             game.update(dt, readCombatInput(mouseButtons, wheelSteps));
             // 戦闘からクリアに切り替わったフレームで、次の出撃先を保存する。
-            if (game.phase == Phase::Clear)
+            if (game.phase == Phase::Clear && !game.bossTest)
                 profileStore.save(game.profile);
         }
         break;

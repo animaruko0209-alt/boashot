@@ -31,6 +31,21 @@ bool Application::runSmoke() {
     if (!smokeCapture(renderer, game, L"smoke-title.png"))
         return false;
 
+    keys[KEY_INPUT_F2] = 1;
+    if (!updateFrame(Frame, 0, 0) || !game.bossTest || !game.bossSpawned ||
+        game.enemies.size() != 1 || game.enemies.front().kind != EnemyKind::Boss ||
+        !smokeCapture(renderer, game, L"smoke-boss-test.png"))
+        return false;
+    keys[KEY_INPUT_F2] = 0;
+    previousKeys = keys;
+
+    game.phase = Phase::GameOver;
+    keys[KEY_INPUT_RETURN] = 1;
+    if (!updateFrame(Frame, 0, 0) || game.phase != Phase::Playing || !game.bossTest || !game.bossSpawned)
+        return false;
+    keys[KEY_INPUT_RETURN] = 0;
+    previousKeys = keys;
+
     game.start();
     const float initialEnergy = game.energy;
     constexpr int NormalShotWaitFrames = static_cast<int>(NormalShotInterval / Frame) + 2;
@@ -124,6 +139,18 @@ bool Application::runSmoke() {
         !smokeCapture(renderer, game, L"smoke-grenade.png"))
         return false;
     step();
+
+    game.start();
+    game.bossSpawned = true;
+    game.spawnEnemy(EnemyKind::Boss, {Width / 2, Top + 135});
+    game.enemies.front().age = BossFanCycle;
+    game.enemies.front().nextShot = BossFanCycle;
+    for (int frame = 0; frame < 150; ++frame)
+        step();
+    if (!std::any_of(game.bullets.begin(), game.bullets.end(), [](const Bullet& bullet) { return bullet.rock; }) ||
+        !std::any_of(game.bullets.begin(), game.bullets.end(), [](const Bullet& bullet) { return bullet.motion == BulletMotion::Ricochet; }) ||
+        !smokeCapture(renderer, game, L"smoke-boss-spiral.png"))
+        return false;
 
     game.start();
     game.bossSpawned = true;

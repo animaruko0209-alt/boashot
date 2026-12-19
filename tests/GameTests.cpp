@@ -809,6 +809,236 @@ void ricochetTests() {
           "the barrier intercepts the parent before it splits");
 }
 
+void bossPatternTests() {
+    Game game;
+    game.start();
+    game.bossSpawned = true;
+    game.spawnEnemy(EnemyKind::Boss, {Width / 2, Top + 135});
+    auto& boss = game.enemies.front();
+
+    boss.age = 2.f;
+    game.enemyFire(boss);
+    check(game.bullets.size() == 17, "the first attack cycle retains the original fan of bullets");
+
+    game.bullets.clear();
+    std::vector<Bullet> spiralBullets, leftRicochets, rightRicochets;
+    float firstLeft = -1.f, firstRight = -1.f;
+    for (int volley = 0; volley < 15; ++volley) {
+        boss.age = BossFanCycle + volley * .1f;
+        const size_t previousCount = game.bullets.size();
+        game.enemyFire(boss);
+        for (size_t i = previousCount; i < game.bullets.size(); ++i) {
+            const auto& shot = game.bullets[i];
+            if (shot.motion == BulletMotion::Spiral) {
+                spiralBullets.push_back(shot);
+            } else if (shot.motion == BulletMotion::Ricochet && shot.velocity.x < 0) {
+                if (firstLeft < 0) firstLeft = boss.age;
+                leftRicochets.push_back(shot);
+            } else if (shot.motion == BulletMotion::Ricochet) {
+                if (firstRight < 0) firstRight = boss.age;
+                rightRicochets.push_back(shot);
+            }
+        }
+    }
+    check(spiralBullets.size() == 60, "each spiral volley sends bullets along four arms");
+    check(leftRicochets.size() == 10 && rightRicochets.size() == 10 && near(firstRight - firstLeft, .5f),
+          "the spiral attack fires ten leftward ricochets and starts the rightward burst half a second later");
+    check(near(std::atan2(leftRicochets[0].velocity.y, -leftRicochets[0].velocity.x), 12.f * Pi / 180.f) &&
+          near(std::atan2(rightRicochets[0].velocity.y, rightRicochets[0].velocity.x), 12.f * Pi / 180.f),
+          "both boss ricochet directions are shallow twelve-degree diagonals");
+    for (const auto& direction : {leftRicochets, rightRicochets}) {
+        for (const auto& shot : direction)
+            check(!shot.rock && near(length(shot.velocity - direction.front().velocity), 0.f),
+                  "the ricochet burst maintains two fixed absorbable firing directions");
+    }
+    for (size_t i = 0; i < spiralBullets.size(); ++i)
+        check(spiralBullets[i].rock == ((i + 1) % 5 == 0),
+              "every fifth curved spiral bullet is non-absorbable");
+
+    const Vec first = spiralBullets[0].velocity;
+    const float launchSpeed = length(first);
+    check(near(launchSpeed, 250.f), "spiral bullets launch at their constant travel speed");
+    check(near(length(first + spiralBullets[2].velocity), 0.f) &&
+          near(length(spiralBullets[1].velocity + spiralBullets[3].velocity), 0.f),
+          "spiral arms launch in opposite pairs");
+    check(near(length(spiralBullets[4].p - spiralBullets[0].p), 0.f) &&
+          near(length(spiralBullets[4].velocity - first), 0.f),
+          "successive bullets in each arm start on the same curve");
+
+    Game reflection;
+    reflection.start();
+    reflection.bossSpawned = true;
+    reflection.bullets = {leftRicochets[0], rightRicochets[0]};
+    const float leftImpact = (leftRicochets[0].p.x - leftRicochets[0].radius) / -leftRicochets[0].velocity.x;
+    const float rightImpact = (Width - rightRicochets[0].radius - rightRicochets[0].p.x) / rightRicochets[0].velocity.x;
+    advance(reflection, std::max(leftImpact, rightImpact) + Frame);
+    check(reflection.bullets.size() == 2 && reflection.bullets[0].velocity.x > 0 &&
+          reflection.bullets[1].velocity.x < 0 &&
+          near(length(reflection.bullets[0].velocity), length(leftRicochets[0].velocity) * 1.25f) &&
+          near(length(reflection.bullets[1].velocity), length(rightRicochets[0].velocity) * 1.25f),
+          "boss ricochets reflect from both side walls and use the standard ricochet speed increase");
+
+    Game trajectory;
+    trajectory.start();
+    trajectory.bossSpawned = true;
+    trajectory.player.x = 32;
+    trajectory.bullets.push_back(spiralBullets[0]);
+    const Vec center = spiralBullets[0].spiralCenter;
+    const float initialRadius = length(spiralBullets[0].p - center);
+    const auto timeToRadius = [initialRadius, launchSpeed](float radius) {
+        return (radius * radius - initialRadius * initialRadius) / (2 * initialRadius * launchSpeed);
+    };
+    advance(trajectory, .75f);
+    check(trajectory.bullets.size() == 1, "a spiral bullet survives the first part of its curve");
+    const Vec firstOffset = trajectory.bullets[0].p - center;
+    check(firstOffset.x > 0 && firstOffset.y > 0 && length(firstOffset) > initialRadius,
+          "the bullet rotates away from its initial direction while moving outward");
+    advance(trajectory, Frame);
+    check(near(length(trajectory.bullets[0].p - center - firstOffset), launchSpeed * Frame),
+          "the spiral bullet travels at its launch speed near the center");
+    advance(trajectory, 1.5f);
+    check(trajectory.bullets.size() == 1, "a spiral bullet survives another part of its curve");
+    const Vec nextOffset = trajectory.bullets[0].p - center;
+    check(nextOffset.x < 0 && nextOffset.y > 0 && length(nextOffset) > length(firstOffset),
+          "the same projectile continues around its center and increases its radius");
+    advance(trajectory, Frame);
+    check(near(length(trajectory.bullets[0].p - center - nextOffset), launchSpeed * Frame) &&
+          near(length(trajectory.bullets[0].velocity), launchSpeed),
+          "the spiral bullet travels at the same speed farther from the center");
+
+    trajectory.bullets = {spiralBullets[1]};
+    advance(trajectory, timeToRadius(330.f));
+    check(trajectory.bullets.size() == 1 && trajectory.bullets[0].p.y < Top - 100,
+          "spiral bullets can move beyond the upper screen edge without disappearing");
+    advance(trajectory, timeToRadius(535.f) - timeToRadius(330.f));
+    check(trajectory.bullets.size() == 1 && trajectory.bullets[0].p.x <= Width &&
+          trajectory.bullets[0].p.y >= Top && trajectory.bullets[0].p.y <= trajectory.bottom(),
+          "a spiral bullet returns to the arena along its curve");
+    advance(trajectory, timeToRadius(1000.f) - timeToRadius(535.f));
+    check(trajectory.bullets.empty(), "a spiral bullet expires after expanding beyond the arena");
+
+    Game absorption;
+    absorption.start();
+    absorption.bossSpawned = true;
+    absorption.bullets = {spiralBullets[0], spiralBullets[4]};
+    for (auto& shot : absorption.bullets) {
+        const Vec offset = shot.p - shot.spiralCenter;
+        shot.spiralCenter = absorption.player + Vec{-initialRadius, -180};
+        shot.p = shot.spiralCenter + offset;
+    }
+    pressAbsorb(absorption);
+    advance(absorption, AbsorbHoldTime + Frame);
+    check(absorption.stats.absorbed == 1 && absorption.bullets.size() == 1 && absorption.bullets[0].rock,
+          "curved ordinary bullets can be absorbed but spiral rocks remain");
+
+    game.bullets.clear();
+    boss.age = BossFanCycle + 1.5f;
+    game.enemyFire(boss);
+    check(game.bullets.size() == 4 && std::all_of(game.bullets.begin(), game.bullets.end(),
+          [](const Bullet& shot) { return shot.motion == BulletMotion::Spiral; }),
+          "the ten-volley burst stops while the spiral attack continues");
+
+    game.bullets.clear();
+    boss.age = BossFanCycle + 2.3f;
+    game.enemyFire(boss);
+    check(game.bullets.size() == 5, "another leftward ricochet burst starts after its pause");
+
+    game.bullets.clear();
+    boss.age = BossFanCycle + BossAttackDuration + .5f;
+    game.enemyFire(boss);
+    check(game.bullets.empty(), "spiral attacks also leave a counterattack window");
+
+    boss.age = BossPatternCycle - .1f;
+    game.enemyFire(boss);
+    check(game.bullets.empty(), "the spiral rest continues until the six-second break is complete");
+
+    boss.age = BossPatternCycle + 2.f;
+    game.enemyFire(boss);
+    check(game.bullets.size() == 17, "the cycle after a spiral returns to the original fan");
+
+    game.start();
+    game.bossSpawned = true;
+    game.spawnEnemy(EnemyKind::Boss, {Width / 2, Top + 135});
+    game.enemies.front().age = BossFanCycle;
+    game.enemies.front().nextShot = BossFanCycle;
+    advance(game, .45f);
+    const auto spiralCount = std::count_if(game.bullets.begin(), game.bullets.end(),
+        [](const Bullet& shot) { return shot.motion == BulletMotion::Spiral; });
+    const auto ricochetCount = [&game]() {
+        return std::count_if(game.bullets.begin(), game.bullets.end(),
+            [](const Bullet& shot) { return shot.motion == BulletMotion::Ricochet; });
+    };
+    check(spiralCount >= 16 && spiralCount % 4 == 0 && ricochetCount() == spiralCount / 4 &&
+          std::none_of(game.bullets.begin(), game.bullets.end(), [](const Bullet& shot) {
+              return shot.motion == BulletMotion::Ricochet && shot.velocity.x > 0;
+          }), "the normal combat update begins only the leftward burst alongside the spiral");
+    advance(game, .2f);
+    check(std::any_of(game.bullets.begin(), game.bullets.end(), [](const Bullet& shot) {
+              return shot.motion == BulletMotion::Ricochet && shot.velocity.x > 0;
+          }), "the rightward burst starts after the half-second delay");
+    advance(game, 1.2f);
+    check(ricochetCount() == 20, "a complete burst contains ten ricochets in each direction");
+    advance(game, .35f);
+    check(ricochetCount() == 20, "the ricochets pause between bursts");
+    advance(game, .5f);
+    check(ricochetCount() > 20, "the next ricochet burst starts while the spiral attack is still running");
+
+    game.startBossTest();
+    game.enemies.front().age = BossFanCycle + BossAttackDuration - .25f;
+    game.enemies.front().nextShot = game.enemies.front().age;
+    float lastSpiral = -1.f, firstFan = -1.f;
+    while (game.enemies.front().age < BossPatternCycle + 1.f) {
+        game.bullets.clear();
+        advance(game, Frame);
+        if (std::any_of(game.bullets.begin(), game.bullets.end(),
+                       [](const Bullet& shot) { return shot.motion == BulletMotion::Spiral; }))
+            lastSpiral = game.enemies.front().age;
+        if (std::any_of(game.bullets.begin(), game.bullets.end(),
+                       [](const Bullet& shot) { return shot.motion == BulletMotion::Straight; })) {
+            firstFan = game.enemies.front().age;
+            break;
+        }
+    }
+    check(lastSpiral >= 0.f && firstFan >= 0.f && std::abs(firstFan - lastSpiral - 6.f) < .15f,
+          "the normal volley resumes about six seconds after the last spiral volley");
+}
+
+void bossTestModeTests() {
+    Game game;
+    game.profile.stage = 4;
+    game.start();
+    advance(game, 2.f);
+    check(game.wave == 1 && !game.enemies.empty(), "normal play starts with a regular wave");
+    game.hp = 30;
+    game.bullets.push_back(bullet(game.player + Vec{0, -160}));
+
+    game.startBossTest();
+    check(game.phase == Phase::Playing && game.bossTest && game.stage == 4 &&
+          game.bossSpawned && game.wave == WavesPerStage,
+          "boss test jumps directly to the current stage's boss");
+    check(game.enemies.size() == 1 && game.enemies.front().kind == EnemyKind::Boss &&
+          game.bullets.empty() && near(game.hp, game.maxHp()),
+          "boss test starts with a fresh player and boss without previous wave objects");
+    game.clock = 9.f;
+    advance(game, Frame);
+    check(game.enemies.size() == 1 && game.activeGimmick() == Gimmick::None,
+          "boss test does not spawn regular waves or stage hazards");
+
+    const Enemy& boss = game.enemies.front();
+    game.shots.push_back(incomingShot(boss.p, boss.hp));
+    advance(game, 2.f);
+    check(game.phase == Phase::Clear && game.profile.stage == 4,
+          "clearing a boss test does not advance the saved stage");
+
+    game.startBossTest();
+    check(game.bossTest && game.bossSpawned && game.enemies.size() == 1 &&
+          near(game.enemies.front().hp, game.enemies.front().maxHp),
+          "boss test can be retried from a fresh boss fight");
+    game.start();
+    check(!game.bossTest && !game.bossSpawned && game.wave == 0 && game.stage == 4,
+          "normal launch returns to regular stage progression after a boss test");
+}
+
 void stageTests() {
     Game game;
     game.start();
@@ -1022,6 +1252,8 @@ int main() {
         progressionTests();
         enemyPersistenceTests();
         ricochetTests();
+        bossPatternTests();
+        bossTestModeTests();
         stageTests();
         wheelSelectionTests();
         gimmickTests();

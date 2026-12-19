@@ -16,7 +16,7 @@ public:
 
 private:
     int scene = -1;
-    int playerJet = -1, enemyJet = -1;
+    int playerJet = -1, enemyJet = -1, starGlow = -1;
     int screenWidth = 0, screenHeight = 0, panelWidth = 0;
     int arenaHeight_ = DefaultArenaHeight;
     int fontSmall = -1, fontBody = -1, fontTitle = -1, fontHero = -1;

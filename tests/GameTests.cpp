@@ -984,6 +984,7 @@ void bossPatternTests() {
     check(ricochetCount() > 20, "the next ricochet burst starts while the spiral attack is still running");
 
     game.startBossTest();
+    advance(game, BossWarningDuration + Frame);
     game.enemies.front().age = BossFanCycle + BossAttackDuration - .25f;
     game.enemies.front().nextShot = game.enemies.front().age;
     float lastSpiral = -1.f, firstFan = -1.f;
@@ -1014,15 +1015,24 @@ void bossTestModeTests() {
 
     game.startBossTest();
     check(game.phase == Phase::Playing && game.bossTest && game.stage == 4 &&
-          game.bossSpawned && game.wave == WavesPerStage,
-          "boss test jumps directly to the current stage's boss");
-    check(game.enemies.size() == 1 && game.enemies.front().kind == EnemyKind::Boss &&
+          game.bossWarningActive() && !game.bossSpawned && game.wave == WavesPerStage,
+          "boss test jumps directly to the current stage's boss warning");
+    check(game.enemies.empty() &&
           game.bullets.empty() && near(game.hp, game.maxHp()),
-          "boss test starts with a fresh player and boss without previous wave objects");
+          "boss warning begins with a fresh player without previous wave objects");
     game.clock = 9.f;
-    advance(game, Frame);
-    check(game.enemies.size() == 1 && game.activeGimmick() == Gimmick::None,
-          "boss test does not spawn regular waves or stage hazards");
+    advance(game, BossWarningDuration - .25f);
+    check(game.bossWarningActive() && game.enemies.empty() && game.activeGimmick() == Gimmick::None && game.bullets.empty(),
+          "the warning plays before the boss appears without spawning enemies or stage hazards");
+    game.phase = Phase::Paused;
+    const float warningRemaining = game.bossWarningRemaining;
+    advance(game, .5f);
+    check(near(game.bossWarningRemaining, warningRemaining), "pausing also pauses the boss warning");
+    game.phase = Phase::Playing;
+    advance(game, .25f + Frame);
+    check(!game.bossWarningActive() && game.bossSpawned && game.enemies.size() == 1 &&
+          game.enemies.front().kind == EnemyKind::Boss,
+          "the boss test spawns exactly one boss when the warning finishes");
 
     const Enemy& boss = game.enemies.front();
     game.shots.push_back(incomingShot(boss.p, boss.hp));
@@ -1031,6 +1041,8 @@ void bossTestModeTests() {
           "clearing a boss test does not advance the saved stage");
 
     game.startBossTest();
+    check(game.bossWarningActive() && game.enemies.empty(), "retry starts from the boss warning again");
+    advance(game, BossWarningDuration + Frame);
     check(game.bossTest && game.bossSpawned && game.enemies.size() == 1 &&
           near(game.enemies.front().hp, game.enemies.front().maxHp),
           "boss test can be retried from a fresh boss fight");
@@ -1127,6 +1139,9 @@ void stageTests() {
         advance(game, Frame);
     }
 
+    check(game.bossWarningActive() && !game.bossSpawned && game.enemies.empty() && game.bullets.empty(),
+          "defeating the fourth wave triggers the warning and clears leftover enemy bullets");
+    advance(game, BossWarningDuration + Frame);
     check(game.bossSpawned && game.enemies.size() == 1 && game.enemies.front().kind == EnemyKind::Boss,
           "the boss appears on its own after the fourth wave");
     const Enemy& boss = game.enemies.front();

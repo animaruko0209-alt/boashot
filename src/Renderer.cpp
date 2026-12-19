@@ -511,7 +511,9 @@ void Renderer::drawHud(const Game& g) const {
 
     text(20, 42, L"ライフ  " + number(std::ceil(g.hp)) + L" / " + number(g.maxHp()), White, fontSmall);
     meter(20, 70, 180, g.hp, g.maxHp(), g.hp <= g.maxHp() * .30f ? Red : PlayerHp);
-    if (!g.bossSpawned) {
+    if (g.bossWarningActive()) {
+        text(20, 86, L"ボス接近中", Red, fontSmall);
+    } else if (!g.bossSpawned) {
         text(20, 86, waveLabel(g.wave), White, fontSmall);
         if (g.wave > 0)
             text(122, 86, L"残り " + std::to_wstring(g.enemies.size()), Muted, fontSmall);
@@ -630,6 +632,9 @@ void Renderer::drawSideHud(const Game& g, int left, int right, int width, int he
         text(left, y + 130, behind ? L"後方迎撃中" : resting ? L"反撃のチャンス"
              : boss->bossSpiralPattern() ? L"渦状・跳弾中" : L"弾幕展開中",
              behind ? Red : resting ? Gold : Cyan, fontSmall);
+    } else if (g.bossWarningActive()) {
+        text(left, y + 86, L"BULWARK", BossHp, fontSmall);
+        text(left, y + 130, L"接近中", Red, fontSmall);
     } else if (!g.bossSpawned) {
         text(left, y + 86, waveLabel(g.wave), White, fontSmall);
         meter(left, y + 113, width, stageProgress(g), WavesPerStage, StageProgress);
@@ -677,6 +682,36 @@ void Renderer::drawSideHud(const Game& g, int left, int right, int width, int he
     text(right, y + 547, L"P / Esc  一時停止", Muted, fontSmall);
     text(right, y + 574, L"Space長押し 通常弾", Muted, fontSmall);
     text(right, y + 598, L"F2  ボステスト", Muted, fontSmall);
+}
+
+void Renderer::drawBossWarning(const Game& g) const {
+    const float elapsed = BossWarningDuration - g.bossWarningRemaining;
+    const float visibility = std::min(clamp(elapsed / .25f, 0.f, 1.f),
+                                      clamp(g.bossWarningRemaining / .35f, 0.f, 1.f));
+    const float pulse = .5f + .5f * std::sin(elapsed * 2.f * Pi * 1.2f);
+    const int centerY = Top + g.arenaHeight() / 2;
+    const int bandTop = centerY - 104, bandBottom = centerY + 104;
+    const unsigned warningRed = GetColor(255, 78, 94);
+
+    // 画面を薄く赤く染め、中央の警告帯だけを強調する。
+    SetDrawBlendMode(DX_BLENDMODE_ALPHA, static_cast<int>((20 + 16 * pulse) * visibility));
+    box(0, Top, Width, g.arenaHeight(), warningRed);
+    SetDrawBlendMode(DX_BLENDMODE_ALPHA, static_cast<int>(225 * visibility));
+    box(0, bandTop, Width, bandBottom - bandTop, Ink);
+
+    // 警告帯の上下で斜線を流し、接近中であることを示す。
+    SetDrawBlendMode(DX_BLENDMODE_ALPHA, static_cast<int>((160 + 70 * pulse) * visibility));
+    const int offset = static_cast<int>(elapsed * 85) % 36;
+    for (int y : {bandTop, bandBottom - 12}) {
+        box(0, y, Width, 12, GetColor(63, 21, 35));
+        for (int x = -36 + offset; x < Width; x += 36)
+            DrawLine(x, y + 11, x + 14, y + 1, warningRed, 6);
+    }
+
+    SetDrawBlendMode(DX_BLENDMODE_ALPHA, static_cast<int>(255 * visibility));
+    centered(centerY - 86, L"WARNING", warningRed, fontHero);
+    centered(centerY + 28, L"大型敵機 BULWARK 接近", White, fontTitle);
+    SetDrawBlendMode(DX_BLENDMODE_NOBLEND, 0);
 }
 
 void Renderer::drawGame(const Game& g, bool sideHud) const {
@@ -744,11 +779,14 @@ void Renderer::drawGame(const Game& g, bool sideHud) const {
         SetDrawBlendMode(DX_BLENDMODE_NOBLEND, 0);
     }
 
+    if (g.bossWarningActive())
+        drawBossWarning(g);
+
     // HUDと戦闘中の案内はエフェクトの手前に描く。
     SetDrawArea(0, 0, Width, height);
     if (!sideHud)
         drawHud(g);
-    if (!g.bossSpawned && !sideHud) {
+    if (!g.bossSpawned && !g.bossWarningActive() && !sideHud) {
         const float progress = stageProgress(g) / WavesPerStage;
         box(20, Top - 4, static_cast<int>((Width - 40) * progress), 2, StageProgress);
         if (g.clock < 4)

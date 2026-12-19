@@ -32,16 +32,23 @@ bool Application::runSmoke() {
         return false;
 
     keys[KEY_INPUT_F2] = 1;
-    if (!updateFrame(Frame, 0, 0) || !game.bossTest || !game.bossSpawned ||
-        game.enemies.size() != 1 || game.enemies.front().kind != EnemyKind::Boss ||
-        !smokeCapture(renderer, game, L"smoke-boss-test.png"))
+    if (!updateFrame(Frame, 0, 0) || !game.bossTest || !game.bossWarningActive() || !game.enemies.empty())
         return false;
     keys[KEY_INPUT_F2] = 0;
     previousKeys = keys;
+    for (int frame = 0; frame < 60; ++frame)
+        step();
+    if (!game.bossWarningActive() || !smokeCapture(renderer, game, L"smoke-boss-warning.png"))
+        return false;
+    for (int frame = 0; frame < static_cast<int>(BossWarningDuration / Frame) + 2 && game.bossWarningActive(); ++frame)
+        step();
+    if (!game.bossSpawned || game.enemies.size() != 1 || game.enemies.front().kind != EnemyKind::Boss ||
+        !smokeCapture(renderer, game, L"smoke-boss-test.png"))
+        return false;
 
     game.phase = Phase::GameOver;
     keys[KEY_INPUT_RETURN] = 1;
-    if (!updateFrame(Frame, 0, 0) || game.phase != Phase::Playing || !game.bossTest || !game.bossSpawned)
+    if (!updateFrame(Frame, 0, 0) || game.phase != Phase::Playing || !game.bossTest || !game.bossWarningActive())
         return false;
     keys[KEY_INPUT_RETURN] = 0;
     previousKeys = keys;

@@ -25,6 +25,7 @@ private:
     void centered(int y, const std::wstring& value, unsigned color, int font = -1) const;
     void title(const Game& g, float time) const;
     void drawGame(const Game& g, bool sideHud) const;
+    void drawBossWarning(const Game& g) const;
     void drawHud(const Game& g) const;
     void drawSideHud(const Game& g, int left, int right, int width, int height, bool saveFailed) const;
     void drawLevelMeter(const Game& g, int x, int y, int width) const;

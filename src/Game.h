@@ -26,6 +26,7 @@ constexpr float ExplosionRadius = 110.f, ExplosionDuration = .42f;
 constexpr float ParadeCost = 20.f, ParadeDuration = 6.f, TerrainRadius = 94.f;
 constexpr int MaxLevel = 10;
 constexpr float LevelUpFlashDuration = .45f;
+constexpr float BossWarningDuration = 2.4f;
 constexpr float BossAttackDuration = 4.6f;
 constexpr float BossFanRestDuration = 2.9f, BossSpiralRestDuration = 6.f;
 constexpr float BossFanCycle = BossAttackDuration + BossFanRestDuration;
@@ -194,6 +195,7 @@ public:
     Vec player;
     float hp = 100, energy = 35, charge = 0, clock = 0, invulnerable = 0;
     float shake = 0, flash = 0, clearDelay = -1;
+    float bossWarningRemaining = 0;
 
     // アクションの継続時間と、描画にも使う戦闘中のフラグ。
     float absorbTime = 0, absorbCooldown = 0, absorbCooldownTotal = 0, onParadeTime = 0;
@@ -215,6 +217,7 @@ public:
 
     int arenaHeight() const { return arenaHeight_; }
     int bottom() const { return Top + arenaHeight_; }
+    bool bossWarningActive() const { return bossWarningRemaining > 0.f; }
     float capacity() const { return 120.f + (level - 1) * 20.f; }
     float maxHp() const { return 100.f + (level - 1) * 8.f; }
     float xpToNextLevel() const { return level < MaxLevel ? 45.f + (level - 1) * 20.f : 0.f; }
@@ -267,6 +270,7 @@ private:
     void updateWrecks(float dt);
     void updateGimmick();
     void spawnWave();
+    void beginBossWarning();
     void spawnBoss();
     void fireRicochet(Vec muzzle, float side, BulletMotion motion, std::optional<float> fixedAngle = std::nullopt);
 

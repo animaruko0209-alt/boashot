@@ -101,7 +101,7 @@ Gimmick Game::gimmick() const {
 }
 
 Gimmick Game::activeGimmick() const {
-    return !bossSpawned && clock >= HazardStart ? gimmick() : Gimmick::None;
+    return !bossSpawned && !bossWarningActive() && clock >= HazardStart ? gimmick() : Gimmick::None;
 }
 
 Vec Game::hazardPosition() const {
@@ -135,6 +135,7 @@ void Game::start() {
     clock = invulnerable = shake = flash = 0;
     absorbTime = absorbCooldown = absorbCooldownTotal = onParadeTime = 0;
     clearDelay = -1;
+    bossWarningRemaining = 0;
     nextHazard = HazardStart;
     wave = 0;
     nextId = 1;
@@ -155,7 +156,7 @@ void Game::start() {
 void Game::startBossTest() {
     start();
     bossTest = true;
-    spawnBoss();
+    beginBossWarning();
 }
 
 void Game::cancelCharge() {
@@ -353,9 +354,13 @@ void Game::updateCombat(float dt, const Input& input) {
     onParadeTime = std::max(0.f, onParadeTime - dt);
 
     // 撃破済みの敵は前フレームの末尾で取り除かれている。
-    if (!bossSpawned && enemies.empty() && clock >= FirstWaveDelay) {
-        if (wave == WavesPerStage) {
+    if (bossWarningActive()) {
+        bossWarningRemaining = std::max(0.f, bossWarningRemaining - dt);
+        if (!bossWarningActive())
             spawnBoss();
+    } else if (!bossSpawned && enemies.empty() && clock >= FirstWaveDelay) {
+        if (wave == WavesPerStage) {
+            beginBossWarning();
         } else {
             spawnWave();
         }
@@ -717,6 +722,13 @@ void Game::spawnBoss() {
     wave = WavesPerStage;
     spawnEnemy(EnemyKind::Boss, {Width / 2, Top + 40});
     bossSpawned = true;
+}
+
+void Game::beginBossWarning() {
+    wave = WavesPerStage;
+    bossWarningRemaining = BossWarningDuration;
+    // 警告演出中に前のウェーブの弾が自機へ命中しないようにする。
+    bullets.clear();
 }
 
 void Game::fireRicochet(Vec muzzle, float side, BulletMotion motion, std::optional<float> fixedAngle) {
